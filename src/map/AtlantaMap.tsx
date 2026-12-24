@@ -1061,11 +1061,12 @@ function aboveSheetOffset(map: MapLibreMap): [number, number] {
 /** Whether a spot on the ground is on screen and, on phones, clear of the top bar and sheet. */
 function isInClearView(map: MapLibreMap, lngLat: [number, number]): boolean {
   const inset = phoneSheetInset(map);
-  // Checked on phones too: a spot behind a tilted camera can project to anywhere.
-  const isOnScreen = map.getBounds().contains(lngLat);
-  if (inset === 0 || !isOnScreen) return isOnScreen;
+  // The bounds rule out a spot behind a tilted camera, which can project to anywhere. They are a
+  // box around the tilted view though, so they also hold ground that is off screen.
+  if (!map.getBounds().contains(lngLat)) return false;
   const { clientWidth: width, clientHeight: height } = map.getContainer();
   const { x, y } = map.project(lngLat);
+  if (inset === 0) return x >= 0 && x <= width && y >= 0 && y <= height;
   return x >= 24 && x <= width - 24 && y >= PHONE_HUD_TOP && y <= height - inset - 24;
 }
 

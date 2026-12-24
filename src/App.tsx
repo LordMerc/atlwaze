@@ -37,6 +37,8 @@ const ALL_LINES_VISIBLE: Record<TransitLineId, boolean> = {
 const NO_ARRIVALS: TrainArrivalPrediction[] = [];
 
 const GEO_TIMEOUT_MS = 15_000;
+/** How long the dot on the map still counts as where the user is once fixes stop arriving. */
+const GEO_FIX_FRESH_MS = 120_000;
 const LOCATION_NOTICE_MS = 14_000;
 
 /** Why the browser refused, in words: a refusal looks the same to the page whatever caused it. */
@@ -116,8 +118,11 @@ export default function App() {
   /** The locate button was tapped and the camera has not flown to the fix it is waiting for. */
   const wantsGeoFlyRef = useRef(false);
   const geoStartedAtRef = useRef(0);
-  /** Outlives a restarted watch, so a slow fix after returning to the tab is not shown as a failure. */
-  const hasGeoFixRef = useRef(false);
+  /**
+   * When the last fix arrived, 0 for never. Outlives a restarted watch, so a slow fix after a
+   * short trip away from the tab is not shown as a failure, while an old position still is.
+   */
+  const lastGeoFixAtRef = useRef(0);
   /** A red button alone says nothing on a touch screen, so a refusal is spelled out. */
   const [locationNotice, setLocationNotice] = useState<{ text: string; detail?: string; id: number } | null>(null);
   const showLocationNotice = useCallback(
@@ -157,7 +162,7 @@ export default function App() {
     geoWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const { longitude: lng, latitude: lat, accuracy } = pos.coords;
-        hasGeoFixRef.current = true;
+        lastGeoFixAtRef.current = Date.now();
         setUserLocation({ lng, lat, accuracy });
         setLocationStatus('active');
         setLocationNotice(null);
@@ -170,15 +175,20 @@ export default function App() {
         if (error.code === error.PERMISSION_DENIED) {
           stopGeoWatch();
           wantsGeoFlyRef.current = false;
-          hasGeoFixRef.current = false;
+          lastGeoFixAtRef.current = 0;
           setUserLocation(null);
           setLocationStatus('error');
           // The browser's own wording tells a phone-wide block from a per-site one.
           showLocationNotice(locationBlockedText(), error.message);
-        } else if (!hasGeoFixRef.current) {
+        } else if (Date.now() - lastGeoFixAtRef.current > GEO_FIX_FRESH_MS) {
           // The watch keeps trying; a later fix turns this back to active.
           setLocationStatus('error');
-          showLocationNotice('Can’t find your location yet. Still trying…', error.message);
+          showLocationNotice(
+            lastGeoFixAtRef.current === 0
+              ? 'Can’t find your location yet. Still trying…'
+              : 'Can’t update your location. The dot may be out of date. Still trying…',
+            error.message,
+          );
         }
       },
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: GEO_TIMEOUT_MS },
