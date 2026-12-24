@@ -116,6 +116,8 @@ export default function App() {
   /** The locate button was tapped and the camera has not flown to the fix it is waiting for. */
   const wantsGeoFlyRef = useRef(false);
   const geoStartedAtRef = useRef(0);
+  /** Outlives a restarted watch, so a slow fix after returning to the tab is not shown as a failure. */
+  const hasGeoFixRef = useRef(false);
   /** A red button alone says nothing on a touch screen, so a refusal is spelled out. */
   const [locationNotice, setLocationNotice] = useState<{ text: string; detail?: string; id: number } | null>(null);
   const showLocationNotice = useCallback(
@@ -151,12 +153,11 @@ export default function App() {
   /** Only ever one watch: a second one would keep the GPS on with nothing able to stop it. */
   const startGeoWatch = useCallback(() => {
     stopGeoWatch();
-    let hasFix = false;
     geoStartedAtRef.current = Date.now();
     geoWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const { longitude: lng, latitude: lat, accuracy } = pos.coords;
-        hasFix = true;
+        hasGeoFixRef.current = true;
         setUserLocation({ lng, lat, accuracy });
         setLocationStatus('active');
         setLocationNotice(null);
@@ -169,11 +170,12 @@ export default function App() {
         if (error.code === error.PERMISSION_DENIED) {
           stopGeoWatch();
           wantsGeoFlyRef.current = false;
+          hasGeoFixRef.current = false;
           setUserLocation(null);
           setLocationStatus('error');
           // The browser's own wording tells a phone-wide block from a per-site one.
           showLocationNotice(locationBlockedText(), error.message);
-        } else if (!hasFix) {
+        } else if (!hasGeoFixRef.current) {
           // The watch keeps trying; a later fix turns this back to active.
           setLocationStatus('error');
           showLocationNotice('Can’t find your location yet. Still trying…', error.message);
@@ -416,21 +418,25 @@ export default function App() {
   const closePlanner = useCallback(() => setIsPlannerOpen(false), []);
 
   // Escape and the back gesture peel one layer at a time: chase cam, right panel, then planner.
-  const layerCount = (isFollowing ? 1 : 0) + (selection ? 1 : 0) + (isPlannerOpen ? 1 : 0);
+  // The chase only counts while its pill is showing: a vehicle that has dropped out of the feed
+  // leaves nothing on screen for a back press to close.
+  const isChaseShown = followLabel !== null;
+  const layerCount = (isChaseShown ? 1 : 0) + (selection ? 1 : 0) + (isPlannerOpen ? 1 : 0);
   const peelLayers = useCallback(
     (howMany: number) => {
       let left = howMany;
-      if (left > 0 && isFollowing) {
+      if (left > 0 && isChaseShown) {
         setIsFollowing(false);
         left -= 1;
       }
       if (left > 0 && selection) {
         setSelection(null);
+        setIsFollowing(false);
         left -= 1;
       }
       if (left > 0 && isPlannerOpen) closePlanner();
     },
-    [isFollowing, selection, isPlannerOpen, closePlanner],
+    [isChaseShown, selection, isPlannerOpen, closePlanner],
   );
 
   useEffect(() => {
@@ -463,6 +469,8 @@ export default function App() {
       rewindTimerRef.current = window.setTimeout(() => {
         isRewindingRef.current = false;
         window.history.replaceState(null, '');
+        // A layer opened during the wait was skipped above; give it its entry now.
+        syncHistoryRef.current();
       }, 1500);
     }
   });

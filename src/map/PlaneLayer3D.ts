@@ -845,6 +845,14 @@ export class PlaneLayer3D implements CustomLayerInterface {
     return { lng, lat, bearing, altitudeMeters: altitude };
   }
 
+  /** Where a plane is drawn right now, in CSS pixels. Null while hidden, gone or behind the camera. */
+  getPlaneScreenPosition(map: MapLibreMap, flightId: string): { x: number; y: number } | null {
+    const state = this.states.get(flightId);
+    if (!this.visible || !this.gpu || !state || state.leaving) return null;
+    const { lng, lat, altitude } = state.pose;
+    return this.toScreen(map, MercatorCoordinate.fromLngLat([lng, lat], altitude));
+  }
+
   /**
    * Nearest visible plane within ~28px of a screen point, with its distance in pixels. Planes are
    * tested where they are drawn, up in the sky, and from nose to tail.

@@ -1198,16 +1198,27 @@ function chaseLiftMeters(
 }
 
 /**
- * The spot on the ground that a vehicle is drawn over as the camera sees it now. For anything
- * on the ground that is where it is; a plane is drawn in the sky, in front of ground further on.
+ * Where to put the map center, and how far to zoom out, so that a plane is drawn `offsetY` pixels
+ * from the middle of the screen. A plane hangs in the sky in front of ground further on, so the
+ * center is the ground met by the line of sight through that pixel, not the ground under the plane.
  */
-function apparentSpot(
+function planeReveal(
   map: MapLibreMap,
   { lng, lat, altitudeMeters = 0 }: ChaseTarget,
-): [number, number] {
-  if (altitudeMeters <= 0) return [lng, lat];
-  const pitch = Math.min(map.getPitch(), 75);
-  return offsetLngLat(lng, lat, map.getBearing(), altitudeMeters * Math.tan(pitch * DEG));
+  offsetY: number,
+): { center: [number, number]; zoom: number } {
+  const zoom = map.getZoom();
+  const pitch = Math.min(map.getPitch(), 75) * DEG;
+  const eyeToCenter =
+    map.getContainer().clientHeight / 2 / Math.tan((map.getVerticalFieldOfView() * DEG) / 2);
+  const rayPitch = Math.min(pitch + Math.atan(-offsetY / eyeToCenter), 80 * DEG);
+  const metersPerPixel = (40_075_016.686 * Math.cos(lat * DEG)) / (512 * 2 ** zoom);
+  // A plane near the camera's own height cannot be framed: back off until it is half-way down.
+  const ceiling = eyeToCenter * metersPerPixel * Math.cos(pitch) * 0.5;
+  return {
+    center: offsetLngLat(lng, lat, map.getBearing(), altitudeMeters * Math.tan(rayPitch)),
+    zoom: altitudeMeters > ceiling ? zoom - Math.log2(altitudeMeters / ceiling) : zoom,
+  };
 }
 
 interface ChaseState {
@@ -1831,13 +1842,28 @@ export function AtlantaMap(props: AtlantaMapProps) {
       return;
     }
 
-    const pose = selectedFlightId
-      ? planeLayerRef.current?.getInterpolatedPlanePosition(selectedFlightId)
-      : selectedStreetcarId
-        ? streetcarLayerRef.current?.getInterpolatedStreetcarPosition(selectedStreetcarId)
-        : null;
+    if (selectedFlightId) {
+      const planes = planeLayerRef.current;
+      const pose = planes?.getInterpolatedPlanePosition(selectedFlightId);
+      if (!planes || !pose) return;
+      // Tested where the plane is drawn, up in the sky, not at the ground beneath it.
+      const at = planes.getPlaneScreenPosition(map, selectedFlightId);
+      const containerW = map.getContainer().clientWidth;
+      const isClear =
+        at !== null &&
+        at.x >= 24 &&
+        at.x <= containerW - 24 &&
+        at.y >= PHONE_HUD_TOP &&
+        at.y <= containerH - inset - 24;
+      if (!isClear) map.easeTo({ ...planeReveal(map, pose, offset[1]), offset, duration: 700 });
+      return;
+    }
+
+    const pose = selectedStreetcarId
+      ? streetcarLayerRef.current?.getInterpolatedStreetcarPosition(selectedStreetcarId)
+      : null;
     if (!pose) return;
-    const spot = apparentSpot(map, pose);
+    const spot: [number, number] = [pose.lng, pose.lat];
     if (!isInClearView(map, spot)) map.easeTo({ center: spot, offset, duration: 700 });
   }, [ready, selectedTrainId, selectedBusId, selectedFlightId, selectedStreetcarId]);
 
@@ -1909,15 +1935,18 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const station = selectedStationId ? STATIONS_BY_ID[selectedStationId] : undefined;
     if (!station || chaseRef.current.target) return;
     const spot: [number, number] = [station.lng, station.lat];
-    if (!isInClearView(map, spot)) {
-      const isOnScreen = map.getBounds().contains(spot);
-      map.flyTo({
-        center: spot,
-        // A station tapped on the map only slides clear of the sheet; the zoom stays as it was.
-        zoom: isOnScreen ? map.getZoom() : Math.max(map.getZoom(), 13.8),
-        offset: aboveSheetOffset(map),
-        duration: isOnScreen ? 800 : 1600,
-      });
+    if (isInClearView(map, spot)) return;
+    const offset = aboveSheetOffset(map);
+    // The bounds are a box around the tilted view, so they also hold ground that is off screen.
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    const at = map.project(spot);
+    const isOnScreen =
+      map.getBounds().contains(spot) && at.x >= 0 && at.x <= width && at.y >= 0 && at.y <= height;
+    if (isOnScreen) {
+      // A station tapped on the map only slides clear of the sheet; the zoom stays as it was.
+      map.easeTo({ center: spot, offset, duration: 800 });
+    } else {
+      map.flyTo({ center: spot, zoom: Math.max(map.getZoom(), 13.8), offset, duration: 1600 });
     }
   }, [ready, selectedStationId]);
 
