@@ -36,6 +36,8 @@ export interface TransitFeed {
   lastUpdated: number | null;
   isLoading: boolean;
   error: string | null;
+  /** True while the rail feed keeps failing. Arrivals and train positions are then stale or missing. */
+  isRailOffline: boolean;
   refresh: () => void;
 }
 
@@ -43,6 +45,8 @@ interface PollState<T> {
   data: T | null;
   receivedAt: number | null;
   error: string | null;
+  /** Polls failed in a row. One is a hiccup; the data on screen is a few seconds old at most. */
+  failures: number;
 }
 
 function usePolledJson<T>(
@@ -51,15 +55,24 @@ function usePolledJson<T>(
   enabled: boolean,
   refreshNonce: number,
 ): PollState<T> {
-  const [state, setState] = useState<PollState<T>>({ data: null, receivedAt: null, error: null });
+  const [state, setState] = useState<PollState<T>>({
+    data: null,
+    receivedAt: null,
+    error: null,
+    failures: 0,
+  });
 
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let isPolling = false;
 
     // Each poll is scheduled when the previous one settles, so requests never overlap.
     const poll = async () => {
+      // A hidden tab or a locked phone stops polling. Coming back fetches at once.
+      if (document.hidden) return;
+      isPolling = true;
       try {
         const response = await fetch(url, {
           cache: 'no-store',
@@ -68,19 +81,27 @@ function usePolledJson<T>(
         if (!response.ok) throw new Error(`${url} responded with ${response.status}`);
         const data = (await response.json()) as T;
         if (controller.signal.aborted) return;
-        setState({ data, receivedAt: Date.now(), error: null });
+        setState({ data, receivedAt: Date.now(), error: null, failures: 0 });
       } catch (cause) {
         if (controller.signal.aborted) return;
         const error = cause instanceof Error ? cause.message : `${url} is unreachable`;
-        setState((previous) => ({ ...previous, error }));
+        setState((previous) => ({ ...previous, error, failures: previous.failures + 1 }));
       }
+      isPolling = false;
       timer = window.setTimeout(() => void poll(), intervalMs);
     };
 
+    const handleVisibility = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden && !isPolling) void poll();
+    };
+
     void poll();
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [url, intervalMs, enabled, refreshNonce]);
 
@@ -112,6 +133,7 @@ export function useTransitFeed(showBuses: boolean, showFlights = true): TransitF
     lastUpdated: rail.receivedAt,
     isLoading: rail.data === null && rail.error === null,
     error: rail.error ?? (showBuses ? bus.error : null),
+    isRailOffline: rail.error !== null && (rail.data === null || rail.failures >= 2),
     refresh,
   };
 }

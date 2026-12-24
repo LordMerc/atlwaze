@@ -21,6 +21,7 @@ import {
   type BoardingTrainMatch,
 } from '../data';
 import { secondsRemaining } from '../hooks/useTransitFeed';
+import { getSheetInset } from '../sheetInset';
 import type {
   BusVehicle,
   CameraPreset,
@@ -1037,6 +1038,37 @@ function addLabelLayers(map: MapLibreMap): void {
   });
 }
 
+/** Height of the top bar and follow pill on phones: the map under them is not really visible. */
+const PHONE_HUD_TOP = 96;
+
+/**
+ * How much of the bottom of a phone screen the sheet for a new selection will cover; 0 where
+ * panels float beside the map. An estimate (the sheet's compact height limit, see MobileSheet)
+ * because the camera moves before that sheet has been laid out.
+ */
+function phoneSheetInset(map: MapLibreMap): number {
+  const { clientWidth: width, clientHeight: height } = map.getContainer();
+  if (width >= 768) return 0;
+  return Math.round(Math.min(Math.max(height * 0.44, Math.min(320, height * 0.64)), height * 0.6));
+}
+
+/** A flyTo/easeTo `offset` that puts the target mid-way between the top bar and the sheet. */
+function aboveSheetOffset(map: MapLibreMap): [number, number] {
+  const inset = phoneSheetInset(map);
+  return inset > 0 ? [0, Math.round((PHONE_HUD_TOP - inset) / 2)] : [0, 0];
+}
+
+/** Whether a spot on the ground is on screen and, on phones, clear of the top bar and sheet. */
+function isInClearView(map: MapLibreMap, lngLat: [number, number]): boolean {
+  const inset = phoneSheetInset(map);
+  // Checked on phones too: a spot behind a tilted camera can project to anywhere.
+  const isOnScreen = map.getBounds().contains(lngLat);
+  if (inset === 0 || !isOnScreen) return isOnScreen;
+  const { clientWidth: width, clientHeight: height } = map.getContainer();
+  const { x, y } = map.project(lngLat);
+  return x >= 24 && x <= width - 24 && y >= PHONE_HUD_TOP && y <= height - inset - 24;
+}
+
 /** Leaves room for the HUD: a left panel on desktop, a bottom sheet on phones. */
 function tripPadding(map: MapLibreMap): PaddingOptions {
   const { clientWidth: width, clientHeight: height } = map.getContainer();
@@ -1044,7 +1076,12 @@ function tripPadding(map: MapLibreMap): PaddingOptions {
     ? { top: 110, bottom: 110, left: 440, right: 110 }
     : width >= 768
       ? { top: 110, bottom: 110, left: Math.min(400, width * 0.45), right: 60 }
-      : { top: height * 0.14, bottom: height * 0.5, left: 36, right: 36 };
+      : {
+          top: height * 0.14,
+          bottom: Math.max(height * 0.5, phoneSheetInset(map) + 24),
+          left: 36,
+          right: 36,
+        };
 }
 
 /** Nearest station under the pointer, among the ones currently drawn. */
@@ -1131,6 +1168,46 @@ function chaseView(
     center: offsetLngLat(lng, lat, bearing, altitudeMeters * Math.tan(pitch * DEG)),
     zoom: zoom - Math.log2(1 + planeToGround / eyeToPlane),
   };
+}
+
+/**
+ * How far behind a chased vehicle the map center has to sit for the vehicle to show mid-way
+ * between the top bar and the open bottom sheet instead of at the middle of the screen. Zero
+ * when no sheet covers the map. `zoom` is the zoom the vehicle itself is seen at.
+ */
+function chaseLiftMeters(
+  map: MapLibreMap,
+  lat: number,
+  zoom: number,
+  pitch: number,
+  isAirborne: boolean,
+): number {
+  const height = map.getContainer().clientHeight;
+  const inset = Math.min(getSheetInset(), height * 0.6);
+  const lift = (inset - PHONE_HUD_TOP) / 2;
+  if (lift <= 0) return 0;
+  const metersPerPixel = (40_075_016.686 * Math.cos(lat * DEG)) / (512 * 2 ** zoom);
+  // A plane hangs on the line of sight, so sliding the camera back moves it straight up the
+  // screen by the part of that slide that is square to the view.
+  if (isAirborne) return (lift * metersPerPixel) / Math.cos(Math.min(pitch, 75) * DEG);
+  const eyeToCenter = height / 2 / Math.tan((map.getVerticalFieldOfView() * DEG) / 2);
+  // The ray through a pixel `lift` above the middle meets the ground this far past the center.
+  const rayTilt = Math.atan(lift / eyeToCenter);
+  const rayPitch = Math.min(pitch * DEG + rayTilt, 80 * DEG);
+  return ((eyeToCenter * Math.sin(rayTilt)) / Math.cos(rayPitch)) * metersPerPixel;
+}
+
+/**
+ * The spot on the ground that a vehicle is drawn over as the camera sees it now. For anything
+ * on the ground that is where it is; a plane is drawn in the sky, in front of ground further on.
+ */
+function apparentSpot(
+  map: MapLibreMap,
+  { lng, lat, altitudeMeters = 0 }: ChaseTarget,
+): [number, number] {
+  if (altitudeMeters <= 0) return [lng, lat];
+  const pitch = Math.min(map.getPitch(), 75);
+  return offsetLngLat(lng, lat, map.getBearing(), altitudeMeters * Math.tan(pitch * DEG));
 }
 
 interface ChaseState {
@@ -1335,10 +1412,23 @@ export function AtlantaMap(props: AtlantaMapProps) {
       const pitch = lerp(map.getPitch(), chase.pitch, turn);
       const bearing = lerpAngle(map.getBearing(), vehicle.bearing, turn);
       const view = chaseView(map, vehicle, chase.zoom, pitch, bearing);
+      const zoom = lerp(map.getZoom(), view.zoom, turn);
+      // Keep the vehicle clear of an open bottom sheet by centering on a spot behind it.
+      const isAirborne = (vehicle.altitudeMeters ?? 0) > 0;
+      const lift = chaseLiftMeters(
+        map,
+        vehicle.lat,
+        // chaseView zooms out to fit a plane's height; the plane itself is seen at the chase zoom.
+        zoom + (chase.zoom - view.zoom),
+        pitch,
+        isAirborne,
+      );
+      const goal =
+        lift > 0 ? offsetLngLat(view.center[0], view.center[1], bearing, -lift) : view.center;
       const center = map.getCenter();
       map.jumpTo({
-        center: [lerp(center.lng, view.center[0], grip), lerp(center.lat, view.center[1], grip)],
-        zoom: lerp(map.getZoom(), view.zoom, turn),
+        center: [lerp(center.lng, goal[0], grip), lerp(center.lat, goal[1], grip)],
+        zoom,
         pitch,
         bearing,
       });
@@ -1682,20 +1772,23 @@ export function AtlantaMap(props: AtlantaMapProps) {
     }
   }, [ready, showBuses, selectedBusId, buses, selectedTrainId, trains]);
 
-  // On mobile, frame both the selected train/bus AND its next stop at a comfortable zoomed-out view
-  // above the bottom sheet so riders see the bigger picture.
+  // On phones, frame both the selected train/bus AND its next stop at a comfortable zoomed-out
+  // view above the bottom sheet so riders see the bigger picture. Planes and streetcars are only
+  // moved when the sheet that just opened would cover them.
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map || chaseRef.current.target) return;
-    if (map.getContainer().clientWidth >= 768) return;
+    const inset = phoneSheetInset(map);
+    if (inset === 0) return;
 
     const containerH = map.getContainer().clientHeight;
     const pad: PaddingOptions = {
-      top: 90,
-      bottom: Math.round(containerH * 0.46),
+      top: Math.min(PHONE_HUD_TOP, Math.round(containerH * 0.14)),
+      bottom: inset + 16,
       left: 44,
       right: 44,
     };
+    const offset = aboveSheetOffset(map);
 
     if (selectedTrainId) {
       const train = propsRef.current.trains.find((t) => t.id === selectedTrainId);
@@ -1711,7 +1804,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
           center: start,
           zoom: Math.min(map.getZoom(), 13.6),
           pitch: 38,
-          offset: [0, -Math.round(containerH * 0.2)],
+          offset,
           duration: 1000,
         });
       }
@@ -1731,12 +1824,22 @@ export function AtlantaMap(props: AtlantaMapProps) {
           center: start,
           zoom: Math.min(map.getZoom(), 13.8),
           pitch: 38,
-          offset: [0, -Math.round(containerH * 0.2)],
+          offset,
           duration: 1000,
         });
       }
+      return;
     }
-  }, [ready, selectedTrainId, selectedBusId]);
+
+    const pose = selectedFlightId
+      ? planeLayerRef.current?.getInterpolatedPlanePosition(selectedFlightId)
+      : selectedStreetcarId
+        ? streetcarLayerRef.current?.getInterpolatedStreetcarPosition(selectedStreetcarId)
+        : null;
+    if (!pose) return;
+    const spot = apparentSpot(map, pose);
+    if (!isInClearView(map, spot)) map.easeTo({ center: spot, offset, duration: 700 });
+  }, [ready, selectedTrainId, selectedBusId, selectedFlightId, selectedStreetcarId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1801,14 +1904,19 @@ export function AtlantaMap(props: AtlantaMapProps) {
       map.setFilter(id, ['==', ['get', 'id'], selectedStationId ?? '']),
     );
 
-    // Stations picked from a list may be off screen; ones clicked on the map never are.
+    // Stations picked from a list may be off screen, and on phones one tapped low on the map
+    // ends up under the sheet it opens.
     const station = selectedStationId ? STATIONS_BY_ID[selectedStationId] : undefined;
     if (!station || chaseRef.current.target) return;
-    if (!map.getBounds().contains([station.lng, station.lat])) {
+    const spot: [number, number] = [station.lng, station.lat];
+    if (!isInClearView(map, spot)) {
+      const isOnScreen = map.getBounds().contains(spot);
       map.flyTo({
-        center: [station.lng, station.lat],
-        zoom: Math.max(map.getZoom(), 13.8),
-        duration: 1600,
+        center: spot,
+        // A station tapped on the map only slides clear of the sheet; the zoom stays as it was.
+        zoom: isOnScreen ? map.getZoom() : Math.max(map.getZoom(), 13.8),
+        offset: aboveSheetOffset(map),
+        duration: isOnScreen ? 800 : 1600,
       });
     }
   }, [ready, selectedStationId]);
@@ -2033,16 +2141,12 @@ export function AtlantaMap(props: AtlantaMapProps) {
       cameraPresetTarget.id.startsWith('station-') ||
       cameraPresetTarget.id.startsWith('train-') ||
       cameraPresetTarget.id.startsWith('bus-');
-    const mobileOffset: [number, number] | undefined =
-      isTargetItem && map.getContainer().clientWidth < 768
-        ? [0, -Math.round(map.getContainer().clientHeight * 0.22)]
-        : undefined;
     map.flyTo({
       center: [lng, lat],
       zoom,
       pitch,
       bearing,
-      offset: mobileOffset ?? [0, 0],
+      offset: isTargetItem ? aboveSheetOffset(map) : [0, 0],
       duration: 2000,
     });
   }, [ready, cameraPresetTarget]);

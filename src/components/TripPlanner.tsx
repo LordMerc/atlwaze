@@ -111,7 +111,7 @@ export function TripPlanner({
               aria-label="Swap origin and destination"
               disabled={!fromId && !toId}
               onClick={swap}
-              className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/10 text-zinc-200 transition-colors enabled:hover:bg-white/15 disabled:text-zinc-600"
+              className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/10 text-zinc-200 transition-colors enabled:hover:bg-white/15 enabled:active:bg-white/20 disabled:text-zinc-600"
             >
               <ArrowUpDown className="size-4" aria-hidden />
             </button>
@@ -170,7 +170,7 @@ export function TripPlanner({
                     <button
                       type="button"
                       onClick={() => onSelectBus?.(item.bus.id)}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10"
+                      className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10 active:bg-white/15"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="shrink-0 rounded-md bg-cyan-500/20 px-1.5 py-0.5 font-sign text-xs font-bold text-cyan-200">

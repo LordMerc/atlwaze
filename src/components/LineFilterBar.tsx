@@ -1,4 +1,13 @@
-import { Building2, BusFront, Moon, Plane, SlidersHorizontal, Sun, Sunset } from 'lucide-react';
+import {
+  Building2,
+  BusFront,
+  Moon,
+  Plane,
+  SlidersHorizontal,
+  Sun,
+  Sunset,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LINES } from '../data';
 import { MAP_THEMES } from '../map/themes';
@@ -7,6 +16,7 @@ import type { MapThemeId, TransitLineId } from '../shared/types';
 const RAIL_DOCK_LINES: TransitLineId[] = ['RED', 'GOLD', 'BLUE', 'GREEN'];
 const DOCK_LINES: TransitLineId[] = ['RED', 'GOLD', 'BLUE', 'GREEN', 'STREETCAR'];
 const THEME_ORDER: MapThemeId[] = ['midnight', 'dusk', 'golden'];
+const THEME_ICONS: Record<MapThemeId, LucideIcon> = { midnight: Moon, dusk: Sunset, golden: Sun };
 
 /** Solid line-colored pill, used wherever a line is named. */
 export function LineBadge({ line, size = 'sm' }: { line: TransitLineId; size?: 'sm' | 'lg' }) {
@@ -37,6 +47,7 @@ interface LineFilterBarProps {
   onToggleFlights: () => void;
   onToggle3DBuildings: () => void;
   onCycleTheme: () => void;
+  onSelectTheme: (theme: MapThemeId) => void;
 }
 
 export function LineFilterBar({
@@ -52,12 +63,13 @@ export function LineFilterBar({
   onToggleFlights,
   onToggle3DBuildings,
   onCycleTheme,
+  onSelectTheme,
 }: LineFilterBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileWrapRef = useRef<HTMLDivElement>(null);
 
   const themeMeta = MAP_THEMES[theme];
-  const ThemeIcon = theme === 'golden' ? Sun : theme === 'dusk' ? Sunset : Moon;
+  const ThemeIcon = THEME_ICONS[theme];
   const nextTheme = THEME_ORDER[(THEME_ORDER.indexOf(theme) + 1) % THEME_ORDER.length];
 
   useEffect(() => {
@@ -78,7 +90,7 @@ export function LineFilterBar({
       {/* Mobile compact dock: fits 100% on a phone screen with zero horizontal scrolling */}
       <div ref={mobileWrapRef} className="pointer-events-auto relative sm:hidden">
         {mobileMenuOpen && (
-          <div className="glass-menu animate-panel-up absolute bottom-full right-0 mb-2 w-60 rounded-2xl p-2">
+          <div className="glass-menu animate-panel-up absolute bottom-full right-0 mb-2 w-64 rounded-2xl p-2">
             <p className="px-2 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Layers &amp; Sky
             </p>
@@ -108,62 +120,72 @@ export function LineFilterBar({
                 label="3D"
               />
             </div>
-            <button
-              type="button"
-              onClick={onCycleTheme}
-              className="mt-1.5 flex h-9 w-full items-center justify-between rounded-xl bg-white/10 px-3 text-xs font-semibold text-zinc-100 transition-colors active:bg-white/15"
-            >
-              <span className="flex items-center gap-2">
-                <ThemeIcon className="size-4" style={{ color: themeMeta.accent }} aria-hidden />
-                {themeMeta.label}
-              </span>
-              <span className="text-[11px] text-zinc-400">Tap to switch</span>
-            </button>
+            <div role="group" aria-label="Sky theme" className="btn-group mt-1.5 flex">
+              {THEME_ORDER.map((id) => {
+                const Icon = THEME_ICONS[id];
+                const isActive = id === theme;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => onSelectTheme(id)}
+                    className={`flex h-10 min-w-0 flex-1 items-center justify-center gap-1 text-xs font-semibold transition-colors ${
+                      isActive ? 'bg-white text-zinc-950' : 'bg-white/10 text-zinc-200 active:bg-white/20'
+                    }`}
+                  >
+                    <Icon
+                      className="size-3.5 shrink-0"
+                      style={isActive ? undefined : { color: MAP_THEMES[id].accent }}
+                      aria-hidden
+                    />
+                    {MAP_THEMES[id].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        <div
-          role="group"
-          aria-label="Map layers"
-          className="glass flex items-center gap-1 rounded-2xl p-1"
-        >
-          {RAIL_DOCK_LINES.map((line) => {
-            const { color, shortName } = LINES[line];
-            const isOn = visibleLines[line];
-            const count = trainCounts[line] ?? 0;
-            return (
-              <button
-                key={line}
-                type="button"
-                aria-pressed={isOn}
-                aria-label={`${shortName} line, ${count} trains`}
-                onClick={() => onToggleLine(line)}
-                className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors pointer-coarse:h-11 pointer-coarse:px-3 ${
-                  isOn ? 'text-zinc-50' : 'text-zinc-500'
-                }`}
-                style={
-                  isOn ? { backgroundColor: `color-mix(in oklab, ${color} 24%, transparent)` } : undefined
-                }
-              >
-                <span
-                  aria-hidden
-                  className="size-2.5 rounded-full"
-                  style={{
-                    backgroundColor: isOn ? color : 'transparent',
-                    boxShadow: isOn ? `0 0 8px ${color}` : 'inset 0 0 0 1.5px currentColor',
-                  }}
-                />
-                <span className="font-sign tabular-nums">{count}</span>
-              </button>
-            );
-          })}
-          <span aria-hidden className="mx-0.5 h-5 w-px bg-white/10" />
+        <div className="glass flex items-center gap-1 rounded-2xl p-1">
+          <div role="group" aria-label="Rail lines" className="btn-group flex rounded-xl bg-white/5">
+            {RAIL_DOCK_LINES.map((line) => {
+              const { color, shortName } = LINES[line];
+              const isOn = visibleLines[line];
+              const count = trainCounts[line] ?? 0;
+              return (
+                <button
+                  key={line}
+                  type="button"
+                  aria-pressed={isOn}
+                  aria-label={`${shortName} line, ${count} trains`}
+                  onClick={() => onToggleLine(line)}
+                  className={`flex h-9 items-center gap-1.5 px-2.5 text-xs font-semibold transition-[color,background-color,filter] pointer-coarse:h-11 ${
+                    isOn ? 'text-zinc-50 active:brightness-150' : 'text-zinc-500 active:bg-white/10'
+                  }`}
+                  style={
+                    isOn ? { backgroundColor: `color-mix(in oklab, ${color} 24%, transparent)` } : undefined
+                  }
+                >
+                  <span
+                    aria-hidden
+                    className="size-2.5 rounded-full"
+                    style={{
+                      backgroundColor: isOn ? color : 'transparent',
+                      boxShadow: isOn ? `0 0 8px ${color}` : 'inset 0 0 0 1.5px currentColor',
+                    }}
+                  />
+                  <span className="font-sign tabular-nums">{count}</span>
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen((open) => !open)}
-            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors pointer-coarse:h-11 pointer-coarse:px-3 ${
-              mobileMenuOpen ? 'bg-white text-zinc-950' : 'bg-white/10 text-zinc-100'
+            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors pointer-coarse:h-11 ${
+              mobileMenuOpen ? 'bg-white text-zinc-950' : 'bg-white/10 text-zinc-100 active:bg-white/20'
             }`}
           >
             <SlidersHorizontal className="size-3.5" aria-hidden />
@@ -241,7 +263,9 @@ function LineToggle({ line, isOn, trainCount, onToggle }: LineToggleProps) {
       aria-label={`${shortName} line${countText}`}
       onClick={onToggle}
       className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3.5 sm:text-[15px] ${
-        isOn ? 'text-zinc-50 hover:brightness-125' : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300'
+        isOn
+          ? 'text-zinc-50 hover:brightness-125 active:brightness-150'
+          : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300 active:bg-white/10'
       }`}
       style={isOn ? { backgroundColor: `color-mix(in oklab, ${color} 24%, transparent)` } : undefined}
     >
@@ -280,8 +304,8 @@ function LayerToggle({ isOn, onToggle, icon, label }: LayerToggleProps) {
       onClick={onToggle}
       className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[13px] font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3.5 sm:text-[15px] ${
         isOn
-          ? 'bg-white/10 text-zinc-50 hover:bg-white/15'
-          : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300'
+          ? 'bg-white/10 text-zinc-50 hover:bg-white/15 active:bg-white/20'
+          : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300 active:bg-white/10'
       }`}
     >
       {icon}

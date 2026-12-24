@@ -1,13 +1,14 @@
-import { X } from 'lucide-react';
+import { LocateOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BusInspector } from './components/BusInspector';
 import { CameraControls, type CameraCommandType } from './components/CameraControls';
 import { FlightInspector } from './components/FlightInspector';
+import { PulseDot } from './components/FollowButton';
 import { LineFilterBar } from './components/LineFilterBar';
 import { StationDrawer } from './components/StationDrawer';
 import { StreetcarInspector } from './components/StreetcarInspector';
 import { TopBar } from './components/TopBar';
-import { PulseDot, TrainInspector } from './components/TrainInspector';
+import { TrainInspector } from './components/TrainInspector';
 import { TripPlanner } from './components/TripPlanner';
 import { LINES, STATIONS_BY_ID, findNextBoardingTrain, planMartaTrip } from './data';
 import { useTransitFeed } from './hooks/useTransitFeed';
@@ -35,9 +36,37 @@ const ALL_LINES_VISIBLE: Record<TransitLineId, boolean> = {
 
 const NO_ARRIVALS: TrainArrivalPrediction[] = [];
 
+const GEO_TIMEOUT_MS = 15_000;
+const LOCATION_NOTICE_MS = 14_000;
+
+/** Why the browser refused, in words: a refusal looks the same to the page whatever caused it. */
+function locationBlockedText(): string {
+  if (!window.isSecureContext) return 'Location only works over a secure (https) address.';
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    return 'The phone refused location for this browser. In the Settings app, open Privacy & Security › Location Services, pick this browser (Safari is listed as “Safari Websites”) and choose While Using the App.';
+  }
+  return 'Location is blocked for this site. Allow it in your browser’s site settings, then tap again.';
+}
+
 /** Below Tailwind's md breakpoint, both side panels share the same bottom sheet slot. */
 function isCompactViewport(): boolean {
   return window.matchMedia('(width < 48rem)').matches;
+}
+
+/** Phones and tablets, where the system back gesture is expected to close whatever is open. */
+function usesBackToClose(): boolean {
+  return window.matchMedia('(width < 48rem), (pointer: coarse)').matches;
+}
+
+/**
+ * How many of our own history entries sit under the current one. Each open layer pushes one,
+ * so the back gesture only ever walks back through entries and never has to add any.
+ */
+function historyLayerDepth(): number {
+  const state: unknown = window.history.state;
+  if (typeof state !== 'object' || state === null) return 0;
+  const depth = (state as { atlwazeLayer?: unknown }).atlwazeLayer;
+  return typeof depth === 'number' ? depth : 0;
 }
 
 export default function App() {
@@ -82,64 +111,119 @@ export default function App() {
   const [userLocation, setUserLocation] = useState<{ lng: number; lat: number; accuracy?: number } | null>(null);
   const [locationStatus, setLocationStatus] = useState<'idle' | 'locating' | 'active' | 'error'>('idle');
   const geoWatchRef = useRef<number | null>(null);
+  /** True while the watch is stopped only because the tab is in the background. */
+  const isGeoPausedRef = useRef(false);
+  /** The locate button was tapped and the camera has not flown to the fix it is waiting for. */
+  const wantsGeoFlyRef = useRef(false);
+  const geoStartedAtRef = useRef(0);
+  /** A red button alone says nothing on a touch screen, so a refusal is spelled out. */
+  const [locationNotice, setLocationNotice] = useState<{ text: string; detail?: string; id: number } | null>(null);
+  const showLocationNotice = useCallback(
+    (text: string, detail?: string) => setLocationNotice({ text, detail, id: Date.now() }),
+    [],
+  );
 
   useEffect(() => {
-    return () => {
-      if (geoWatchRef.current !== null && 'geolocation' in navigator) {
-        navigator.geolocation.clearWatch(geoWatchRef.current);
+    if (locationNotice === null) return;
+    const timer = window.setTimeout(() => setLocationNotice(null), LOCATION_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [locationNotice]);
+
+  const flyToUser = useCallback((lng: number, lat: number) => {
+    setIsFollowing(false);
+    setCameraTarget({
+      id: `user-${Date.now()}`,
+      label: 'Your location',
+      lng,
+      lat,
+      zoom: 15.2,
+      pitch: 48,
+      bearing: 0,
+    });
+  }, []);
+
+  const stopGeoWatch = useCallback(() => {
+    if (geoWatchRef.current === null) return;
+    navigator.geolocation.clearWatch(geoWatchRef.current);
+    geoWatchRef.current = null;
+  }, []);
+
+  /** Only ever one watch: a second one would keep the GPS on with nothing able to stop it. */
+  const startGeoWatch = useCallback(() => {
+    stopGeoWatch();
+    let hasFix = false;
+    geoStartedAtRef.current = Date.now();
+    geoWatchRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { longitude: lng, latitude: lat, accuracy } = pos.coords;
+        hasFix = true;
+        setUserLocation({ lng, lat, accuracy });
+        setLocationStatus('active');
+        setLocationNotice(null);
+        if (wantsGeoFlyRef.current) {
+          wantsGeoFlyRef.current = false;
+          flyToUser(lng, lat);
+        }
+      },
+      (error) => {
+        if (error.code === error.PERMISSION_DENIED) {
+          stopGeoWatch();
+          wantsGeoFlyRef.current = false;
+          setUserLocation(null);
+          setLocationStatus('error');
+          // The browser's own wording tells a phone-wide block from a per-site one.
+          showLocationNotice(locationBlockedText(), error.message);
+        } else if (!hasFix) {
+          // The watch keeps trying; a later fix turns this back to active.
+          setLocationStatus('error');
+          showLocationNotice('Can’t find your location yet. Still trying…', error.message);
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 10_000, timeout: GEO_TIMEOUT_MS },
+    );
+  }, [flyToUser, stopGeoWatch, showLocationNotice]);
+
+  // The GPS is the most expensive thing this page can leave running, so it stops with the tab.
+  useEffect(() => {
+    if (!('geolocation' in navigator)) return;
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (geoWatchRef.current === null) return;
+        stopGeoWatch();
+        isGeoPausedRef.current = true;
+      } else if (isGeoPausedRef.current) {
+        isGeoPausedRef.current = false;
+        startGeoWatch();
       }
     };
-  }, []);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopGeoWatch();
+    };
+  }, [startGeoWatch, stopGeoWatch]);
 
   const handleLocateUser = useCallback(() => {
     if (!('geolocation' in navigator)) {
       setLocationStatus('error');
+      showLocationNotice('This browser can’t share your location.');
       return;
     }
     if (userLocation) {
-      setIsFollowing(false);
-      setCameraTarget({
-        id: `user-${Date.now()}`,
-        label: 'Your location',
-        lng: userLocation.lng,
-        lat: userLocation.lat,
-        zoom: 15.2,
-        pitch: 48,
-        bearing: 0,
-      });
+      flyToUser(userLocation.lng, userLocation.lat);
       return;
     }
+    wantsGeoFlyRef.current = true;
+    // Still waiting on the first fix: a second tap must not restart the wait. Past the timeout
+    // nothing is coming (a dismissed permission prompt answers neither way), so ask again.
+    const isWaiting =
+      locationStatus === 'locating' &&
+      geoWatchRef.current !== null &&
+      Date.now() - geoStartedAtRef.current < GEO_TIMEOUT_MS;
+    if (isWaiting) return;
     setLocationStatus('locating');
-    let flew = false;
-    geoWatchRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const next = {
-          lng: pos.coords.longitude,
-          lat: pos.coords.latitude,
-          accuracy: pos.coords.accuracy,
-        };
-        setUserLocation(next);
-        setLocationStatus('active');
-        if (!flew) {
-          flew = true;
-          setIsFollowing(false);
-          setCameraTarget({
-            id: `user-${Date.now()}`,
-            label: 'Your location',
-            lng: next.lng,
-            lat: next.lat,
-            zoom: 15.2,
-            pitch: 48,
-            bearing: 0,
-          });
-        }
-      },
-      () => {
-        setLocationStatus('error');
-      },
-      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
-    );
-  }, [userLocation]);
+    startGeoWatch();
+  }, [userLocation, locationStatus, flyToUser, startGeoWatch, showLocationNotice]);
 
   const feed = useTransitFeed(showBuses, showFlights);
   const { trains, buses, flights } = feed;
@@ -328,22 +412,109 @@ export default function App() {
     setTripToId(null);
   }, []);
 
-  const closePlanner = useCallback(() => {
-    setIsPlannerOpen(false);
-    clearTrip();
-  }, [clearTrip]);
+  // Closing only hides the planner. The route stays on the map until "Clear Route".
+  const closePlanner = useCallback(() => setIsPlannerOpen(false), []);
 
-  // Escape peels back one layer at a time: chase cam, then the right panel, then the planner.
+  // Escape and the back gesture peel one layer at a time: chase cam, right panel, then planner.
+  const layerCount = (isFollowing ? 1 : 0) + (selection ? 1 : 0) + (isPlannerOpen ? 1 : 0);
+  const peelLayers = useCallback(
+    (howMany: number) => {
+      let left = howMany;
+      if (left > 0 && isFollowing) {
+        setIsFollowing(false);
+        left -= 1;
+      }
+      if (left > 0 && selection) {
+        setSelection(null);
+        left -= 1;
+      }
+      if (left > 0 && isPlannerOpen) closePlanner();
+    },
+    [isFollowing, selection, isPlannerOpen, closePlanner],
+  );
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (isFollowing) setIsFollowing(false);
-      else if (selection) setSelection(null);
-      else if (isPlannerOpen) closePlanner();
+      if (event.key === 'Escape') peelLayers(1);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFollowing, selection, isPlannerOpen, closePlanner]);
+  }, [peelLayers]);
+
+  // Each open layer has a history entry of its own, pushed while the tap that opened it is still
+  // fresh. Going back then only walks through entries. It never pushes one from the popstate
+  // path: Chrome treats entries added without a tap as a back-button trap and skips past them.
+  const layersRef = useRef({ count: layerCount, peel: peelLayers });
+  /** True between our own history.go() and the popstate it causes. */
+  const isRewindingRef = useRef(false);
+  const rewindTimerRef = useRef<number | undefined>(undefined);
+  const syncHistoryRef = useRef(() => {
+    if (isRewindingRef.current) return;
+    const depth = historyLayerDepth();
+    const wanted = usesBackToClose() ? layersRef.current.count : 0;
+    for (let next = depth + 1; next <= wanted; next += 1) {
+      window.history.pushState({ atlwazeLayer: next }, '');
+    }
+    if (wanted < depth) {
+      // Closed from the page, or left over from a reload: step back out of our entries.
+      isRewindingRef.current = true;
+      window.history.go(wanted - depth);
+      // No popstate means those entries are not really there. Stop claiming them.
+      rewindTimerRef.current = window.setTimeout(() => {
+        isRewindingRef.current = false;
+        window.history.replaceState(null, '');
+      }, 1500);
+    }
+  });
+
+  useEffect(() => {
+    layersRef.current = { count: layerCount, peel: peelLayers };
+    syncHistoryRef.current();
+  }, [layerCount, peelLayers]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (isRewindingRef.current) {
+        isRewindingRef.current = false;
+        window.clearTimeout(rewindTimerRef.current);
+        syncHistoryRef.current();
+        return;
+      }
+      const extra = layersRef.current.count - historyLayerDepth();
+      // Back: close what the entries we left stood for. Forward into entries whose layers are
+      // gone: step back out of them.
+      if (extra > 0) layersRef.current.peel(extra);
+      else if (extra < 0) syncHistoryRef.current();
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Keep the screen awake while riding along with the chase cam.
+  useEffect(() => {
+    if (!isFollowing || !('wakeLock' in navigator)) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let isDone = false;
+    const acquire = async () => {
+      if (document.hidden || (sentinel && !sentinel.released)) return;
+      try {
+        const next = await navigator.wakeLock.request('screen');
+        if (isDone) void next.release();
+        else sentinel = next;
+      } catch {
+        // Refused (battery saver, no permission): the chase cam still works.
+      }
+    };
+    // The browser drops the lock whenever the tab is hidden.
+    const handleVisibility = () => void acquire();
+    void acquire();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      isDone = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void sentinel?.release();
+    };
+  }, [isFollowing]);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-zinc-950 font-sans text-zinc-100">
@@ -396,6 +567,17 @@ export default function App() {
 
       {followLabel !== null && (
         <FollowBanner label={followLabel} isPlannerOpen={isPlannerOpen} onStop={stopFollow} />
+      )}
+
+      {locationNotice !== null && (
+        <LocationNotice
+          key={locationNotice.id}
+          text={locationNotice.text}
+          detail={locationNotice.detail}
+          isBelowFollowPill={followLabel !== null}
+          isPlannerOpen={isPlannerOpen}
+          onDismiss={() => setLocationNotice(null)}
+        />
       )}
 
       {isPlannerOpen && (
@@ -468,6 +650,7 @@ export default function App() {
           trains={trains}
           lastUpdated={feed.lastUpdated}
           isLoading={feed.isLoading}
+          isOffline={feed.isRailOffline}
           onSelectTrain={focusTrain}
           onPlanFrom={(stationId) => {
             setTripFromId(stationId);
@@ -482,7 +665,7 @@ export default function App() {
       )}
 
       <CameraControls
-        isPanelOpen={isPanelOpen}
+        isFollowPillShown={followLabel !== null}
         locationStatus={locationStatus}
         onLocateUser={handleLocateUser}
         onCommand={sendCameraCommand}
@@ -500,6 +683,7 @@ export default function App() {
         onToggleBuses={toggleBuses}
         onToggleFlights={toggleFlights}
         onToggle3DBuildings={() => setShow3DBuildings((shown) => !shown)}
+        onSelectTheme={setTheme}
         onCycleTheme={() =>
           setTheme((current) => THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length])
         }
@@ -532,13 +716,55 @@ function FollowBanner({ label, isPlannerOpen, onStop }: FollowBannerProps) {
         <button
           type="button"
           onClick={onStop}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[13px] transition-colors hover:bg-white/20 pointer-coarse:h-10"
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[13px] transition-colors hover:bg-white/20 active:bg-white/25 pointer-coarse:h-10"
         >
           <X className="size-3.5 md:hidden" aria-hidden />
           <kbd className="hidden rounded bg-black/40 px-1.5 py-0.5 font-sans text-[11px] text-zinc-300 md:block">
             Esc
           </kbd>
           Stop
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface LocationNoticeProps {
+  text: string;
+  /** The browser's own error text, when it gave one. */
+  detail?: string;
+  isBelowFollowPill: boolean;
+  isPlannerOpen: boolean;
+  onDismiss: () => void;
+}
+
+/** Sits where the "Following" pill does, or just under it. */
+function LocationNotice({ text, detail, isBelowFollowPill, isPlannerOpen, onDismiss }: LocationNoticeProps) {
+  return (
+    <div
+      className={`pointer-events-none fixed inset-x-3 z-20 flex justify-center md:right-[392px] min-[90rem]:left-[592px] ${
+        isBelowFollowPill
+          ? 'top-[128px] md:top-[172px] min-[90rem]:top-[72px]'
+          : // Below the preset chips, which sit right under the top bar.
+            'top-[calc(7.25rem+env(safe-area-inset-top))] md:top-[116px] min-[90rem]:top-4'
+      } ${isPlannerOpen ? 'md:left-[392px]' : 'md:left-4'}`}
+    >
+      <div
+        role="alert"
+        className="glass animate-drop pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl py-2 pl-4 pr-2 text-sm font-medium text-zinc-100"
+      >
+        <LocateOff className="size-4 shrink-0 text-rose-400" aria-hidden />
+        <span className="min-w-0 flex-1">
+          {text}
+          {detail && <span className="mt-0.5 block text-xs text-zinc-400">Browser says: {detail}</span>}
+        </span>
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={onDismiss}
+          className="grid size-9 shrink-0 place-items-center rounded-full text-zinc-300 transition-colors hover:bg-white/10 active:bg-white/15 pointer-coarse:size-11"
+        >
+          <X className="size-4" aria-hidden />
         </button>
       </div>
     </div>

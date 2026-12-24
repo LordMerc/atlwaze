@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronRight, Video, X } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronRight, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { LINES } from '../data';
 import { secondsRemaining, useNow } from '../hooks/useTransitFeed';
 import type { CardinalDirection, TrainVehicle } from '../shared/types';
+import { FollowButton } from './FollowButton';
 import { LineBadge } from './LineFilterBar';
 import { MobileSheet, useSheetDismiss } from './MobileSheet';
 
@@ -31,7 +32,7 @@ export function PanelCloseButton({ label, onClose }: { label: string; onClose: (
       aria-label={label}
       onClick={dismissSheet ?? onClose}
       // On phones the big touch target hangs below its row instead of stretching it.
-      className="-mr-1.5 -mt-1.5 grid size-9 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white pointer-coarse:size-11 max-md:relative max-md:-mb-5"
+      className="-mr-1.5 -mt-1.5 grid size-9 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white active:bg-white/15 pointer-coarse:size-11 max-md:relative max-md:-mb-5"
     >
       <X className="size-4" aria-hidden />
     </button>
@@ -59,6 +60,12 @@ export function TrainInspector({
   onClose,
 }: TrainInspectorProps) {
   const [showMore, setShowMore] = useState(false);
+  const moreRef = useRef<HTMLDListElement>(null);
+  // The footer button that opens the extra stats sits below them, so bring them into view.
+  useEffect(() => {
+    if (showMore) moreRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [showMore]);
+
   if (!train) {
     return (
       <MobileSheet label={`Train ${trainId}`} onClose={onClose}>
@@ -82,30 +89,12 @@ export function TrainInspector({
       label={`Train ${train.id}`}
       onClose={onClose}
       footer={
-        <div className="border-t border-white/10 px-4 py-2 md:p-3">
-          <button
-            type="button"
-            aria-pressed={isFollowing}
-            onClick={onToggleFollow}
-            className={`flex h-11 w-full items-center justify-center gap-2.5 rounded-xl text-[15px] font-bold transition-colors md:h-12 ${
-              isFollowing
-                ? 'bg-emerald-400/15 text-emerald-200 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-400/25'
-                : 'bg-white text-zinc-950 hover:bg-zinc-200'
-            }`}
-          >
-            {isFollowing ? (
-              <>
-                <PulseDot />
-                Following — Exit Chase Cam
-              </>
-            ) : (
-              <>
-                <Video className="size-4.5" aria-hidden />
-                Follow Train (3D Chase Cam)
-              </>
-            )}
-          </button>
-        </div>
+        <FollowButton
+          subject="Train"
+          isFollowing={isFollowing}
+          onToggle={onToggleFollow}
+          details={{ isOpen: showMore, onToggle: () => setShowMore((open) => !open) }}
+        />
       }
     >
       <div className="px-4 pb-3 pt-1 md:p-5">
@@ -131,20 +120,10 @@ export function TrainInspector({
 
         <NextStop train={train} lastUpdated={lastUpdated} onSelectStation={onSelectStation} />
 
-        <button
-          type="button"
-          aria-expanded={showMore}
-          onClick={() => setShowMore((open) => !open)}
-          className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition-colors hover:text-zinc-200 md:hidden"
+        <dl
+          ref={moreRef}
+          className={`mt-3 grid-cols-2 gap-4 md:mt-4 md:grid ${showMore ? 'grid' : 'hidden'}`}
         >
-          {showMore ? 'Less info' : 'More info'}
-          <ChevronDown
-            className={`size-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`}
-            aria-hidden
-          />
-        </button>
-
-        <dl className={`mt-2 grid-cols-2 gap-4 md:mt-4 md:grid ${showMore ? 'grid' : 'hidden'}`}>
           <div>
             <dt className="text-[13px] text-zinc-300">Estimated speed</dt>
             <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
@@ -174,15 +153,6 @@ export function TrainInspector({
   );
 }
 
-export function PulseDot() {
-  return (
-    <span aria-hidden className="relative flex size-2.5 shrink-0">
-      <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400 opacity-70" />
-      <span className="relative size-2.5 rounded-full bg-emerald-400" />
-    </span>
-  );
-}
-
 interface NextStopProps {
   train: TrainVehicle;
   lastUpdated: number | null;
@@ -202,7 +172,7 @@ function NextStop({ train, lastUpdated, onSelectStation }: NextStopProps) {
     <button
       type="button"
       onClick={() => onSelectStation(train.nextStationId)}
-      className="group mt-2.5 flex w-full items-center gap-3 rounded-xl bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10 md:mt-5 md:p-3.5"
+      className="group mt-2.5 flex w-full items-center gap-3 rounded-xl bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10 active:bg-white/15 md:mt-5 md:p-3.5"
     >
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] text-zinc-300">{isBoarding ? 'Now at' : 'Next station'}</span>

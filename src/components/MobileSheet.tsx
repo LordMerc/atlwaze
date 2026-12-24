@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { reportSheetHeight } from '../sheetInset';
 
 export interface MobileSheetProps {
   /** Desktop side. The trip planner sits on the left, everything else on the right. */
@@ -69,6 +70,13 @@ interface Snaps {
 
 const canExpand = ({ compact, expanded }: Snaps) => expanded > compact + 1;
 
+const PHONE_QUERY = '(width < 48rem)';
+
+/** Tells the rest of the HUD how much of the screen this sheet covers. Nothing, from `md` up. */
+function reportHeight(sheet: HTMLElement, height = sheet.offsetHeight) {
+  reportSheetHeight(sheet, window.matchMedia(PHONE_QUERY).matches ? height : 0);
+}
+
 /** Sheets on screen. When one replaces another, the new one appears in place instead of sliding in again. */
 let mountedSheets = 0;
 
@@ -94,6 +102,8 @@ export function MobileSheet({
   const dragRef = useRef<Drag | null>(null);
   const didDragRef = useRef(false);
   const isClosingRef = useRef(false);
+  /** True from a grab until the sheet has settled. Its height is reported once, where it lands. */
+  const isMovingRef = useRef(false);
   const timerRef = useRef<number | undefined>(undefined);
   const [isExpanded, setIsExpanded] = useState(false);
   const [slidesIn] = useState(() => mountedSheets === 0);
@@ -109,11 +119,30 @@ export function MobileSheet({
     };
   }, []);
 
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const report = () => {
+      if (!isClosingRef.current && !isMovingRef.current) reportHeight(sheet);
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(sheet);
+    const phone = window.matchMedia(PHONE_QUERY);
+    phone.addEventListener('change', report);
+    return () => {
+      observer.disconnect();
+      phone.removeEventListener('change', report);
+      reportSheetHeight(sheet, null);
+    };
+  }, []);
+
   // Drags write straight to the element, so following the finger never waits on a React render.
 
   /** Stops any motion where it is, measures both snap heights, and hands the height to inline styles. */
   const grab = (sheet: HTMLElement): Snaps => {
     window.clearTimeout(timerRef.current);
+    isMovingRef.current = true;
     const offset = new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42;
     const height = sheet.offsetHeight;
     const scrollTop = bodyRef.current?.scrollTop ?? 0;
@@ -141,10 +170,13 @@ export function MobileSheet({
     sheet.style.height = `${expand ? snaps.expanded : snaps.compact}px`;
     sheet.style.transform = 'translateY(0px)';
     setIsExpanded(expand);
+    reportHeight(sheet, expand ? snaps.expanded : snaps.compact);
     timerRef.current = window.setTimeout(() => {
       for (const property of ['transition', 'height', 'max-height', 'transform']) {
         sheet.style.removeProperty(property);
       }
+      isMovingRef.current = false;
+      reportHeight(sheet);
     }, SETTLE_MS + 20);
   };
 
@@ -161,6 +193,8 @@ export function MobileSheet({
     sheet.style.pointerEvents = 'none';
     sheet.style.transition = `transform ${SETTLE_MS}ms ease-out`;
     sheet.style.transform = 'translateY(100%)';
+    // Already out of the way as far as the rest of the HUD is concerned.
+    reportSheetHeight(sheet, 0);
     timerRef.current = window.setTimeout(onClose, SETTLE_MS);
   }, [onClose]);
 
@@ -254,8 +288,7 @@ export function MobileSheet({
       <SheetDismissContext value={dismiss}>
         <button
           type="button"
-          aria-label="Show more details"
-          aria-expanded={isExpanded}
+          aria-label={isExpanded ? 'Shrink panel' : 'Expand panel'}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
