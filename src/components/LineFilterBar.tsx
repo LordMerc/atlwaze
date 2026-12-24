@@ -14,7 +14,7 @@ export function LineBadge({ line, size = 'sm' }: { line: TransitLineId; size?: '
   return (
     <span
       className={`inline-flex shrink-0 items-center rounded-md font-sign font-bold uppercase leading-none tracking-wide ${
-        size === 'lg' ? 'px-2.5 py-1.5 text-sm' : 'px-1.5 py-1 text-[11px]'
+        size === 'lg' ? 'px-2.5 py-1.5 text-[15px]' : 'px-2 py-1 text-xs'
       }`}
       style={{ backgroundColor: color, color: textColor }}
     >
@@ -212,7 +212,7 @@ export function LineFilterBar({
           onClick={onCycleTheme}
           title={`Switch sky theme to ${MAP_THEMES[nextTheme].label}`}
           aria-label={`Sky theme: ${themeMeta.label}. Click to switch to ${MAP_THEMES[nextTheme].label}`}
-          className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white/10 px-3 text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/15"
+          className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white/10 px-3.5 text-[15px] font-semibold text-zinc-100 transition-colors hover:bg-white/15"
         >
           <ThemeIcon className="size-4" style={{ color: themeMeta.accent }} aria-hidden />
           {themeMeta.shortLabel}
@@ -240,7 +240,7 @@ function LineToggle({ line, isOn, trainCount, onToggle }: LineToggleProps) {
       aria-pressed={isOn}
       aria-label={`${shortName} line${countText}`}
       onClick={onToggle}
-      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3 sm:text-sm ${
+      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3.5 sm:text-[15px] ${
         isOn ? 'text-zinc-50 hover:brightness-125' : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300'
       }`}
       style={isOn ? { backgroundColor: `color-mix(in oklab, ${color} 24%, transparent)` } : undefined}
@@ -278,7 +278,7 @@ function LayerToggle({ isOn, onToggle, icon, label }: LayerToggleProps) {
       type="button"
       aria-pressed={isOn}
       onClick={onToggle}
-      className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3 sm:text-sm ${
+      className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[13px] font-semibold transition-colors sm:h-10 sm:gap-2 sm:px-3.5 sm:text-[15px] ${
         isOn
           ? 'bg-white/10 text-zinc-50 hover:bg-white/15'
           : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-300'

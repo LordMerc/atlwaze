@@ -125,22 +125,22 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
         <div className={`md:block ${showMore ? 'block' : 'hidden'}`}>
           <dl className="mt-2 grid grid-cols-2 gap-4 md:mt-5">
             <div>
-              <dt className="text-xs text-zinc-400">Current speed</dt>
-              <dd className="mt-1 font-sign text-xl font-bold leading-none tabular-nums text-white">
+              <dt className="text-[13px] text-zinc-300">Current speed</dt>
+              <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
                 {Math.round(bus.speedMps * MPH_PER_MPS)}{' '}
                 <span className="text-sm font-semibold text-zinc-400">mph</span>
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-zinc-400">Heading</dt>
-              <dd className="mt-1 font-sign text-xl font-bold leading-none tabular-nums text-white">
+              <dt className="text-[13px] text-zinc-300">Heading</dt>
+              <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
                 {heading.label}{' '}
                 <span className="whitespace-nowrap text-sm font-semibold text-zinc-400">· {heading.degrees}°</span>
               </dd>
             </div>
           </dl>
 
-          <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-zinc-400 md:mt-4">
+          <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px] text-zinc-400 md:mt-4">
             <span className="font-mono tabular-nums">
               <span className="sr-only">GPS position </span>
               {bus.lat.toFixed(5)}, {bus.lng.toFixed(5)}
@@ -166,9 +166,9 @@ function NextStopCard({ stop }: { stop: BusNextStop }) {
         <MapPin className="size-4.5" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-zinc-400">Next Stop</p>
-        <p className="mt-0.5 text-pretty break-words text-base font-semibold leading-snug text-white">{stop.name}</p>
-        <p className="mt-1 hidden text-xs text-cyan-300/80 md:block">Highlighted on map</p>
+        <p className="text-[13px] text-zinc-300">Next Stop</p>
+        <p className="mt-0.5 text-pretty break-words text-[17px] font-semibold leading-snug text-white">{stop.name}</p>
+        <p className="mt-1 hidden text-[13px] text-cyan-300/80 md:block">Highlighted on map</p>
       </div>
       {stop.etaSeconds !== undefined && (
         <span className="shrink-0 whitespace-nowrap rounded-md bg-cyan-400/15 px-2 py-1.5 font-sign text-sm font-bold leading-none tabular-nums text-cyan-200">

@@ -45,7 +45,7 @@ export function StationDrawer({
             {station.lines.map((line) => (
               <LineBadge key={line} line={line} />
             ))}
-            <span className="rounded-md bg-white/10 px-1.5 py-1 font-sign text-[11px] font-bold leading-none tracking-wide text-zinc-200">
+            <span className="rounded-md bg-white/10 px-2 py-1 font-sign text-xs font-bold leading-none tracking-wide text-zinc-200">
               {station.code}
             </span>
           </div>
@@ -57,17 +57,17 @@ export function StationDrawer({
         </h2>
         {/* One line on phones, so arrivals start higher. */}
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 md:mt-1.5 md:block">
-          <p className="text-[13px] text-zinc-400 md:text-sm">{station.neighborhood}</p>
-          <ul className="flex flex-wrap gap-x-3 gap-y-1.5 text-[13px] text-zinc-300 md:mt-3 md:gap-x-4">
+          <p className="text-sm text-zinc-300 md:text-[15px]">{station.neighborhood}</p>
+          <ul className="flex flex-wrap gap-x-3 gap-y-1.5 text-sm text-zinc-200 md:mt-3 md:gap-x-4">
             {station.isTransferHub && (
               <li className="flex items-center gap-1.5 font-semibold text-amber-300">
-                <Shuffle className="size-3.5" aria-hidden />
+                <Shuffle className="size-4" aria-hidden />
                 Transfer hub
               </li>
             )}
             <li className="max-md:hidden">{ELEVATION_LABELS[station.elevation]}</li>
             <li className="flex items-center gap-1.5">
-              <CircleParking className="size-3.5 text-zinc-400" aria-hidden />
+              <CircleParking className="size-4 text-zinc-400" aria-hidden />
               {station.parkingSpaces ? (
                 <span className="tabular-nums">{station.parkingSpaces.toLocaleString('en-US')} spaces</span>
               ) : (
@@ -78,8 +78,8 @@ export function StationDrawer({
         </div>
 
         {station.landmarks && station.landmarks.length > 0 && (
-          <p className="mt-3 hidden gap-1.5 text-[13px] leading-relaxed text-zinc-300 md:flex">
-            <MapPin className="mt-[3px] size-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <p className="mt-3 hidden gap-1.5 text-sm leading-relaxed text-zinc-300 md:flex">
+            <MapPin className="mt-[3px] size-4 shrink-0 text-zinc-400" aria-hidden />
             <span>
               <span className="sr-only">Landmarks: </span>
               {station.landmarks.join(', ')}
@@ -121,7 +121,7 @@ function PlanButton({ label, ariaLabel, onClick, children }: PlanButtonProps) {
       type="button"
       aria-label={ariaLabel}
       onClick={onClick}
-      className="flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white/10 px-2 text-[13px] font-semibold text-zinc-100 transition-colors hover:bg-white/15"
+      className="flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white/10 px-2 text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/15"
     >
       {children}
       {label}
@@ -165,19 +165,19 @@ function ArrivalsBoard({ arrivals, trains, lastUpdated, isLoading, onSelectTrain
   return (
     <section className="mt-3 md:mt-6" aria-label="Arrivals">
       <div className="flex items-baseline justify-between">
-        <h3 className="text-base font-bold text-white">{isSimulated ? 'Arrivals' : 'Live arrivals'}</h3>
-        {isSimulated && <span className="text-xs text-amber-300">Simulated</span>}
+        <h3 className="text-lg font-bold text-white">{isSimulated ? 'Arrivals' : 'Live arrivals'}</h3>
+        {isSimulated && <span className="text-[13px] text-amber-300">Simulated</span>}
       </div>
 
       {groups.length === 0 && (
-        <p className="mt-2 text-sm text-zinc-400">
+        <p className="mt-2 text-[15px] text-zinc-300">
           {isLoading ? 'Loading arrivals…' : 'No trains are predicted at this station right now.'}
         </p>
       )}
 
       {groups.map((group) => (
         <div key={group.key} className="mt-2 md:mt-4">
-          <h4 className="flex items-center gap-2 text-[13px] font-semibold text-zinc-300">
+          <h4 className="flex items-center gap-2 text-sm font-semibold text-zinc-200">
             <LineBadge line={group.line} />
             {DIRECTION_LABELS[group.direction]}
           </h4>
@@ -192,10 +192,10 @@ function ArrivalsBoard({ arrivals, trains, lastUpdated, isLoading, onSelectTrain
                   className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors enabled:hover:bg-white/10 md:py-2"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-semibold text-zinc-100">
+                    <span className="block truncate text-base font-semibold text-zinc-100">
                       {arrival.destination}
                     </span>
-                    <span className="block text-xs tabular-nums text-zinc-400">Train {arrival.trainId}</span>
+                    <span className="block text-[13px] tabular-nums text-zinc-400">Train {arrival.trainId}</span>
                   </span>
                   <Countdown arrival={arrival} lastUpdated={lastUpdated} now={now} />
                 </button>

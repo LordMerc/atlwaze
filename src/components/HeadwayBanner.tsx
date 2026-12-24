@@ -43,7 +43,7 @@ export function HeadwayBanner({
         type="button"
         aria-expanded={isOpen && !suppressed}
         onClick={() => setIsOpen((open) => !open)}
-        className={`flex h-8 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/80 px-3 text-[13px] font-semibold tabular-nums backdrop-blur-xl transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
+        className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/80 px-3.5 text-sm font-semibold tabular-nums backdrop-blur-xl transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
           health.totalAlerts > 0
             ? 'border-amber-400/30 text-amber-200 hover:border-amber-400/50'
             : trains.length > 0
@@ -77,8 +77,8 @@ export function HeadwayBanner({
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="font-sign text-lg font-bold leading-none text-white">Headways</h2>
-              <p className="mt-1 text-xs text-zinc-400">
+              <h2 className="font-sign text-xl font-bold leading-none text-white">Headways</h2>
+              <p className="mt-1 text-[13px] text-zinc-300">
                 Avg. time between trains, live from positions
               </p>
             </div>
@@ -122,16 +122,16 @@ function LineHealthRow({ health }: { health: LineHealth }) {
     avgHeadwayMin === null ? { label: 'No data', dot: 'bg-zinc-500', text: 'text-zinc-400' } : LINE_STATUS[health.status];
 
   return (
-    <li className="flex h-9 items-center gap-2.5">
+    <li className="flex h-9 items-center gap-2.5 text-[15px]">
       <span aria-hidden className="h-4 w-1.5 rounded-full" style={{ backgroundColor: LINES[line].color }} />
       <span className="font-semibold text-zinc-100">{LINES[line].shortName}</span>
-      <span className="text-xs tabular-nums text-zinc-400">
+      <span className="text-[13px] tabular-nums text-zinc-400">
         {activeTrains} {activeTrains === 1 ? 'train' : 'trains'}
       </span>
-      <span className="ml-auto font-sign text-base font-bold tabular-nums text-white">
+      <span className="ml-auto font-sign text-lg font-bold tabular-nums text-white">
         {avgHeadwayMin === null ? '–' : `${avgHeadwayMin} min`}
       </span>
-      <span className={`flex w-[4.5rem] items-center gap-1.5 text-xs font-semibold ${status.text}`}>
+      <span className={`flex w-[4.75rem] items-center gap-1.5 text-[13px] font-semibold ${status.text}`}>
         <span aria-hidden className={`size-2 rounded-full ${status.dot}`} />
         {status.label}
       </span>
