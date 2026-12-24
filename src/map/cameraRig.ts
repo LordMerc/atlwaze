@@ -86,9 +86,9 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     const targetBearing = yawInput * yawSpeedDeg;
     const targetPitch = pitchInput * pitchSpeedDeg;
 
-    // Exponential damping for silky acceleration and smooth deceleration
-    const accel = 1 - Math.exp(-11 * dt);
-    const decel = 1 - Math.exp(-9 * dt);
+    // Exponential damping for silky acceleration and crisp, clean deceleration
+    const accel = 1 - Math.exp(-12 * dt);
+    const decel = 1 - Math.exp(-15 * dt);
 
     vxForward += (targetForward - vxForward) * (targetForward !== 0 ? accel : decel);
     vxRight += (targetRight - vxRight) * (targetRight !== 0 ? accel : decel);
@@ -96,7 +96,7 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     vPitch += (targetPitch - vPitch) * (targetPitch !== 0 ? accel : decel);
 
     // 2. Ease pending right-click drag deltas smoothly
-    const dragEase = 1 - Math.exp(-18 * dt);
+    const dragEase = 1 - Math.exp(-20 * dt);
     const stepBearingDrag = pendingBearingDelta * dragEase;
     const stepPitchDrag = pendingPitchDelta * dragEase;
     pendingBearingDelta -= stepBearingDrag;
@@ -105,9 +105,9 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     const dBearing = vBearing * dt + stepBearingDrag;
     const dPitch = vPitch * dt + stepPitchDrag;
 
-    // 3. Apply camera updates in one jumpTo call per frame
-    const movingPan = Math.abs(vxForward) > 0.5 || Math.abs(vxRight) > 0.5;
-    const movingRot = Math.abs(dBearing) > 0.005 || Math.abs(dPitch) > 0.005;
+    // 3. Apply camera updates only while motion is actually visible (avoids sub-pixel jumpTo thrashing)
+    const movingPan = Math.abs(vxForward) > 6 || Math.abs(vxRight) > 6;
+    const movingRot = Math.abs(dBearing) > 0.03 || Math.abs(dPitch) > 0.02;
 
     if (movingPan || movingRot) {
       let nextCenter = map.getCenter();
@@ -134,16 +134,16 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
       });
     }
 
-    // 4. Keep looping while any input or residual inertia remains
+    // 4. Keep looping only while input or noticeable inertia remains
     const hasInertia =
       keys.size > 0 ||
       rightDragging ||
-      Math.abs(vxForward) > 0.8 ||
-      Math.abs(vxRight) > 0.8 ||
-      Math.abs(vBearing) > 0.05 ||
-      Math.abs(vPitch) > 0.05 ||
-      Math.abs(pendingBearingDelta) > 0.02 ||
-      Math.abs(pendingPitchDelta) > 0.02;
+      Math.abs(vxForward) > 8 ||
+      Math.abs(vxRight) > 8 ||
+      Math.abs(vBearing) > 1.2 ||
+      Math.abs(vPitch) > 0.8 ||
+      Math.abs(pendingBearingDelta) > 0.08 ||
+      Math.abs(pendingPitchDelta) > 0.08;
 
     if (hasInertia) {
       rafId = requestAnimationFrame(tick);
@@ -199,7 +199,26 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     e.preventDefault();
   };
 
+  const clearInertia = () => {
+    vxForward = 0;
+    vxRight = 0;
+    vBearing = 0;
+    vPitch = 0;
+    pendingBearingDelta = 0;
+    pendingPitchDelta = 0;
+    if (rafId !== 0 && keys.size === 0 && !rightDragging) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      notifiedTakeover = false;
+    }
+  };
+
   const onMouseDown = (e: MouseEvent) => {
+    if (e.button === 0) {
+      // Left-click drag immediately takes over from any lingering Q/E/WASD inertia.
+      clearInertia();
+      return;
+    }
     if (e.button !== 2) return;
     rightDragging = true;
     lastMouseX = e.clientX;
@@ -231,12 +250,7 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
   // Immediately yield residual WASD/right-drag inertia when the user scrolls the mouse wheel,
   // so cameraRig.jumpTo() never cancels MapLibre's active wheel-zoom animation.
   const onWheel = () => {
-    vxForward = 0;
-    vxRight = 0;
-    vBearing = 0;
-    vPitch = 0;
-    pendingBearingDelta = 0;
-    pendingPitchDelta = 0;
+    clearInertia();
   };
 
   window.addEventListener('keydown', onKeyDown);
