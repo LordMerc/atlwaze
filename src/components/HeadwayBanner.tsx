@@ -100,8 +100,8 @@ export function HeadwayBanner({
 
           {health.alerts.length > 0 && (
             <div className="mt-3 border-t border-white/10 pt-3">
-              <h3 className="text-xs text-zinc-400">Alerts</h3>
-              <ul className="-mx-2 mt-1">
+              <h3 className="font-sign text-lg font-bold leading-none text-white">Alerts</h3>
+              <ul className="-mx-2 mt-2">
                 {health.alerts.map((alert) => (
                   <li key={alert.id}>
                     <AlertRow alert={alert} onSelect={() => focusAlert(alert)} />
