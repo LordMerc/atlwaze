@@ -571,12 +571,12 @@ function tripApproachData(
   if (!train || !origin) return { type: 'FeatureCollection', features: [] };
 
   const fromProg = getStationTrackProgress(firstLeg.line, firstLeg.fromStationId);
-  const forward = firstLeg.direction === 'S' || firstLeg.direction === 'E';
+  const trainForward = train.direction === 'S' || train.direction === 'E';
   // Hide trail once the train is right at or past the boarding platform.
   if (Math.abs(fromProg - train.progress) < 0.004) {
     return { type: 'FeatureCollection', features: [] };
   }
-  if (forward ? train.progress > fromProg + 0.005 : train.progress < fromProg - 0.005) {
+  if (trainForward ? train.progress > fromProg + 0.005 : train.progress < fromProg - 0.005) {
     return { type: 'FeatureCollection', features: [] };
   }
 
@@ -1516,9 +1516,15 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const map = mapRef.current;
     if (!ready || !map) return;
     const isMobile = map.getContainer().clientWidth < 768;
-    // Smart Trip Focus: when planning a trip, only show upcoming catchable trains for the trip's legs.
+    // Smart Trip Focus: when planning a trip, only show upcoming catchable trains for the trip's legs
+    // (always including the matched Leg 1 boarding train, e.g. an inbound turnaround at a terminus).
     let displayedTrains = plannedTrip
-      ? trains.filter((t) => t.id === selectedTrainId || isTrainCatchableForTrip(t, plannedTrip))
+      ? trains.filter(
+          (t) =>
+            t.id === selectedTrainId ||
+            t.id === boardingTrain?.trainId ||
+            isTrainCatchableForTrip(t, plannedTrip),
+        )
       : trains;
     // Mobile focus mode: hide other trains when one train or bus is selected so the map stays clean.
     if (isMobile && selectedBusId) {
@@ -1527,7 +1533,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
       displayedTrains = displayedTrains.filter((t) => t.id === selectedTrainId);
     }
     trainLayerRef.current?.updateData(displayedTrains, visibleLines);
-  }, [ready, trains, visibleLines, selectedTrainId, selectedBusId, plannedTrip]);
+  }, [ready, trains, visibleLines, selectedTrainId, selectedBusId, plannedTrip, boardingTrain?.trainId]);
 
   useEffect(() => {
     if (ready) trainLayerRef.current?.setSelectedTrain(selectedTrainId);
