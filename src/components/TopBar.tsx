@@ -484,8 +484,8 @@ export function TopBar({
 
   return (
     <header className="pointer-events-none fixed inset-x-3 top-[calc(0.75rem+env(safe-area-inset-top))] z-40 flex flex-col items-start gap-2 sm:left-4 sm:right-auto sm:top-4">
-      {/* Raised, so its menus open over the camera views below. */}
-      <div className="glass pointer-events-auto relative z-10 flex w-full items-center gap-1 rounded-2xl p-1.5 sm:w-auto">
+      {/* Raised, so its menus open over the camera views and headways panel below. */}
+      <div className="glass pointer-events-auto relative z-30 flex w-full items-center gap-1 rounded-2xl p-1.5 sm:w-auto">
         <BrandStatus feed={feed} showBuses={showBuses} onOpenChange={setBrandOpen} />
         <span aria-hidden className="h-6 w-px shrink-0 bg-white/10" />
         <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 sm:w-60 sm:flex-none">

@@ -71,8 +71,8 @@ export function HeadwayBanner({
       {isOpen && !suppressed && (
         <aside
           aria-label="Headway health"
-          className={`glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-20 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
-            shiftDown ? 'translate-y-[168px]' : 'translate-y-0'
+          className={`glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
+            shiftDown ? 'translate-y-[216px]' : 'translate-y-0'
           }`}
         >
           <div className="flex items-start justify-between gap-2">
