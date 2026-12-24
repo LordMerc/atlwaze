@@ -11,7 +11,13 @@ import {
   type MapMouseEvent,
   type PaddingOptions,
 } from 'maplibre-gl';
-import { getLegCoordinates, LINES, STATIONS, STATIONS_BY_ID } from '../data';
+import {
+  getLegCoordinates,
+  getStationTrackProgress,
+  LINES,
+  STATIONS,
+  STATIONS_BY_ID,
+} from '../data';
 import type {
   BusVehicle,
   CameraPreset,
@@ -314,6 +320,44 @@ function trainBadgeData(
       ];
     }),
   };
+}
+
+/** True when a train is on one of the trip's legs, heading the right way, and hasn't passed the boarding station yet. */
+function isTrainCatchableForTrip(train: TrainVehicle, trip: PlannedTrip): boolean {
+  for (const leg of trip.legs) {
+    if (train.line !== leg.line || train.direction !== leg.direction) continue;
+    const fromProg = getStationTrackProgress(leg.line, leg.fromStationId);
+    // Forward along line polyline = 'S' on Red/Gold, 'E' on Blue/Green
+    const forward = leg.direction === 'S' || leg.direction === 'E';
+    // Keep trains approaching from behind (or currently boarding within ~1.5% tolerance)
+    if (forward ? train.progress <= fromProg + 0.015 : train.progress >= fromProg - 0.015) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** True when a bus is approaching or right near the trip's destination (or origin) station. */
+function isBusRelevantToTrip(bus: BusVehicle, trip: PlannedTrip): boolean {
+  const targets = [STATIONS_BY_ID[trip.toStationId], STATIONS_BY_ID[trip.fromStationId]].filter(
+    (s): s is NonNullable<typeof s> => Boolean(s),
+  );
+  for (const station of targets) {
+    const cosLat = Math.cos((station.lat * Math.PI) / 180);
+    const busDist = Math.hypot(
+      (bus.lat - station.lat) * 111_320,
+      (bus.lng - station.lng) * 111_320 * cosLat,
+    );
+    if (busDist <= 500) return true;
+    if (bus.nextStop) {
+      const stopDist = Math.hypot(
+        (bus.nextStop.lat - station.lat) * 111_320,
+        (bus.nextStop.lng - station.lng) * 111_320 * cosLat,
+      );
+      if (stopDist <= 550) return true;
+    }
+  }
+  return false;
 }
 
 /** Route numbers, placed on the interpolated 3D buses rather than on the raw reports. */
@@ -986,6 +1030,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
   const busLayerRef = useRef<BusLayer3D | null>(null);
   const chaseRef = useRef<ChaseState>({ target: null, elapsed: 0, missing: 0, ...CHASE.train });
   const zoomGoalRef = useRef<{ target: number; until: number } | null>(null);
+  const nextStopEmptyRef = useRef(true);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -1017,6 +1062,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
         minZoom: 8.5,
         maxZoom: 18.5,
         maxPitch: 75,
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
         attributionControl: false,
         canvasContextAttributes: { antialias: true, contextType: 'webgl2' },
         locale: { 'Map.Title': 'Live 3D map of MARTA trains in Atlanta' },
@@ -1051,10 +1097,22 @@ export function AtlantaMap(props: AtlantaMapProps) {
     let labelTimer = 0;
     let labelsMoved = false;
     let trainBadgeTimer = 0;
+    let lastCameraMoveAt = 0;
+    const markCameraMoved = () => {
+      lastCameraMoveAt = performance.now();
+    };
+    map.on('move', markCameraMoved);
+    map.on('moveend', markCameraMoved);
+    const isCameraSettling = () =>
+      map.isMoving() || map.isZooming() || performance.now() - lastCameraMoveAt < 450;
 
     const moveTrainBadges = (dt: number) => {
       trainBadgeTimer += dt;
-      if (trainBadgeTimer < TRAIN_BADGE_INTERVAL_S || map.isMoving() || map.isZooming()) return;
+      if (trainBadgeTimer < TRAIN_BADGE_INTERVAL_S) return;
+      if (isCameraSettling()) {
+        trainBadgeTimer = 0;
+        return;
+      }
       const badge = TRAIN_BADGES[propsRef.current.trainStyle ?? DEFAULT_TRAIN_STYLE];
       if (!badge || map.getZoom() > badge.fade[1]) return;
       trainBadgeTimer = 0;
@@ -1063,9 +1121,9 @@ export function AtlantaMap(props: AtlantaMapProps) {
     };
 
     const animateTrip = (dt: number) => {
-      if (!propsRef.current.plannedTrip || reducedMotion.matches || map.isZooming()) return;
+      if (!propsRef.current.plannedTrip || reducedMotion.matches || isCameraSettling()) return;
       dashTimer += dt;
-      if (dashTimer < TRIP_DASH_INTERVAL_S) return;
+      if (dashTimer < TRIP_DASH_INTERVAL_S * 1.8) return;
       dashTimer = 0;
       dashStep = (dashStep + 1) % TRIP_DASHES.length;
       map.setPaintProperty('atl-trip-flow', 'line-dasharray', TRIP_DASHES[dashStep]);
@@ -1073,9 +1131,12 @@ export function AtlantaMap(props: AtlantaMapProps) {
 
     const moveBusLabels = (dt: number) => {
       labelTimer += dt;
-      if (!labelsMoved || labelTimer < BUS_LABEL_INTERVAL_S) return;
-      // Avoid GeoJSON worker tile rebuilds while zooming or panning to keep camera motion silky.
-      if (map.isMoving() || map.isZooming()) return;
+      if (!labelsMoved || labelTimer < BUS_LABEL_INTERVAL_S * 2.5) return;
+      // Avoid GeoJSON worker tile rebuilds while zooming/panning or between scroll wheel notches.
+      if (isCameraSettling()) {
+        labelTimer = 0;
+        return;
+      }
       // Start just before the labels appear, so they are in place when they do.
       if (!propsRef.current.showBuses || map.getZoom() < BUS_LABEL_MIN_ZOOM - 0.3) return;
       labelTimer = 0;
@@ -1166,7 +1227,10 @@ export function AtlantaMap(props: AtlantaMapProps) {
     window.addEventListener('blur', onWindowBlur);
 
     map.on('dragstart', releaseChase);
-    map.on('wheel', releaseChase);
+    map.on('wheel', () => {
+      zoomGoalRef.current = null;
+      releaseChase();
+    });
     // Any other gesture (pinch, rotate, keyboard) carries the DOM event that caused it.
     map.on('movestart', (event) => {
       if (event.originalEvent) releaseChase();
@@ -1267,15 +1331,18 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const map = mapRef.current;
     if (!ready || !map) return;
     const isMobile = map.getContainer().clientWidth < 768;
+    // Smart Trip Focus: when planning a trip, only show upcoming catchable trains for the trip's legs.
+    let displayedTrains = plannedTrip
+      ? trains.filter((t) => t.id === selectedTrainId || isTrainCatchableForTrip(t, plannedTrip))
+      : trains;
     // Mobile focus mode: hide other trains when one train or bus is selected so the map stays clean.
-    const displayedTrains =
-      isMobile && selectedBusId
-        ? []
-        : isMobile && selectedTrainId
-          ? trains.filter((t) => t.id === selectedTrainId)
-          : trains;
+    if (isMobile && selectedBusId) {
+      displayedTrains = [];
+    } else if (isMobile && selectedTrainId) {
+      displayedTrains = displayedTrains.filter((t) => t.id === selectedTrainId);
+    }
     trainLayerRef.current?.updateData(displayedTrains, visibleLines);
-  }, [ready, trains, visibleLines, selectedTrainId, selectedBusId]);
+  }, [ready, trains, visibleLines, selectedTrainId, selectedBusId, plannedTrip]);
 
   useEffect(() => {
     if (ready) trainLayerRef.current?.setSelectedTrain(selectedTrainId);
@@ -1299,16 +1366,19 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const map = mapRef.current;
     if (!ready || !map) return;
     const isMobile = map.getContainer().clientWidth < 768;
+    // Smart Trip Focus: when planning a trip, only show buses near the trip's origin/destination.
+    let displayedBuses = plannedTrip
+      ? buses.filter((b) => b.id === selectedBusId || isBusRelevantToTrip(b, plannedTrip))
+      : buses;
     // Mobile focus mode: hide other buses when a single bus or train is selected.
-    const displayedBuses =
-      isMobile && selectedTrainId
-        ? []
-        : isMobile && selectedBusId
-          ? buses.filter((b) => b.id === selectedBusId)
-          : buses;
+    if (isMobile && selectedTrainId) {
+      displayedBuses = [];
+    } else if (isMobile && selectedBusId) {
+      displayedBuses = displayedBuses.filter((b) => b.id === selectedBusId);
+    }
     const busVisible = showBuses && !(isMobile && selectedTrainId);
     busLayerRef.current?.updateData(displayedBuses, busVisible, selectedBusId);
-  }, [ready, buses, showBuses, selectedBusId, selectedTrainId]);
+  }, [ready, buses, showBuses, selectedBusId, selectedTrainId, plannedTrip]);
 
   useEffect(() => {
     if (ready) planeLayerRef.current?.updateData(flights, showFlights, selectedFlightId);
@@ -1321,15 +1391,16 @@ export function AtlantaMap(props: AtlantaMapProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    streetcarLayerRef.current?.setVisible(visibleLines.STREETCAR);
-    const vis = visibleLines.STREETCAR ? 'visible' : 'none';
+    const showStreetcar = visibleLines.STREETCAR && !plannedTrip;
+    streetcarLayerRef.current?.setVisible(showStreetcar);
+    const vis = showStreetcar ? 'visible' : 'none';
     if (map.getLayer('atl-streetcar-stop-dot')) {
       map.setLayoutProperty('atl-streetcar-stop-dot', 'visibility', vis);
     }
     if (map.getLayer('atl-streetcar-stop-label')) {
       map.setLayoutProperty('atl-streetcar-stop-label', 'visibility', vis);
     }
-  }, [ready, visibleLines.STREETCAR]);
+  }, [ready, visibleLines.STREETCAR, plannedTrip]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1344,6 +1415,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const selectedBus =
       showBuses && selectedBusId ? buses.find((b) => b.id === selectedBusId) : undefined;
     if (selectedBus?.nextStop) {
+      nextStopEmptyRef.current = false;
       const nextStop = selectedBus.nextStop;
       const pose = busLayerRef.current?.getInterpolatedBusPosition(selectedBus.id);
       const startLng = pose?.lng ?? selectedBus.lng;
@@ -1381,6 +1453,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const selectedTrain = selectedTrainId ? trains.find((t) => t.id === selectedTrainId) : undefined;
     const nextStation = selectedTrain ? STATIONS_BY_ID[selectedTrain.nextStationId] : undefined;
     if (selectedTrain && nextStation) {
+      nextStopEmptyRef.current = false;
       const pose = trainLayerRef.current?.getInterpolatedTrainPosition(selectedTrain.id);
       const startLng = pose?.lng ?? selectedTrain.lng;
       const startLat = pose?.lat ?? selectedTrain.lat;
@@ -1412,7 +1485,10 @@ export function AtlantaMap(props: AtlantaMapProps) {
       return;
     }
 
-    setSourceData(map, SOURCE.busNextStop, { type: 'FeatureCollection', features: [] });
+    if (!nextStopEmptyRef.current) {
+      nextStopEmptyRef.current = true;
+      setSourceData(map, SOURCE.busNextStop, { type: 'FeatureCollection', features: [] });
+    }
   }, [ready, showBuses, selectedBusId, buses, selectedTrainId, trains]);
 
   // On mobile, frame both the selected train/bus AND its next stop at a comfortable zoomed-out view
@@ -1474,20 +1550,26 @@ export function AtlantaMap(props: AtlantaMapProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
-    const shown = (Object.keys(LINES) as TransitLineId[]).filter((id) => visibleLines[id]);
+    // When planning a trip, hide all unused rail lines and non-trip stations so only the trip shines.
+    const tripLines = plannedTrip
+      ? [...new Set(plannedTrip.legs.map((leg) => leg.line as TransitLineId))]
+      : null;
+    const shown =
+      tripLines ?? (Object.keys(LINES) as TransitLineId[]).filter((id) => visibleLines[id]);
     const railFilter: FilterSpecification = ['in', ['get', 'id'], ['literal', shown]];
     RAIL_LAYERS.forEach((id) => map.setFilter(id, railFilter));
 
-    // A station hides once all its lines do, unless it is selected or part of the trip.
     const pinned = [
       selectedStationId,
       ...(plannedTrip?.legs.flatMap((leg) => leg.stationIds) ?? []),
     ].filter((id): id is string => id !== null);
-    const stationVisible: ExpressionSpecification = [
-      'any',
-      ['in', ['get', 'id'], ['literal', pinned]],
-      ...shown.map((id): ExpressionSpecification => ['in', id, ['get', 'lines']]),
-    ];
+    const stationVisible: ExpressionSpecification = plannedTrip
+      ? ['in', ['get', 'id'], ['literal', pinned]]
+      : [
+          'any',
+          ['in', ['get', 'id'], ['literal', pinned]],
+          ...shown.map((id): ExpressionSpecification => ['in', id, ['get', 'lines']]),
+        ];
     STATION_LAYERS.forEach((id) =>
       map.setFilter(
         id,
@@ -1703,7 +1785,11 @@ export function AtlantaMap(props: AtlantaMapProps) {
               : map.getZoom();
           const nextZoom = clamp(base + step, 8.5, 18.5);
           zoomGoalRef.current = { target: nextZoom, until: now + 380 };
-          map.easeTo({ zoom: nextZoom, duration: 300 });
+          map.easeTo({
+            zoom: nextZoom,
+            duration: 280,
+            easing: (t) => 1 - (1 - t) ** 3,
+          });
         }
         break;
       }

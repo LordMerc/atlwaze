@@ -103,14 +103,15 @@ export const ATLANTA_LANDMARKS: readonly AtlantaLandmark[] = [
  * layer's own filter while landmarks are shown, or the plain blocks poke through the models.
  */
 export const LANDMARK_BUILDING_FILTER: FilterSpecification = [
-  'all',
-  ...ATLANTA_LANDMARKS.map(
-    ({ lng, lat }): ExpressionSpecification => [
-      '>',
-      ['distance', { type: 'Point', coordinates: [lng, lat] }],
-      8,
-    ],
-  ),
+  '>',
+  [
+    'distance',
+    {
+      type: 'MultiPoint',
+      coordinates: ATLANTA_LANDMARKS.map(({ lng, lat }) => [lng, lat]),
+    },
+  ],
+  8,
 ];
 
 export interface LandmarkLayer3DOptions {

@@ -36,8 +36,8 @@ export function CameraControls({
     <div
       role="group"
       aria-label="Camera"
-      className={`glass fixed bottom-[calc(82px+env(safe-area-inset-bottom))] z-10 flex-col rounded-2xl p-1 transition-[right] duration-300 ease-out sm:bottom-28 ${
-        isPanelOpen ? 'right-[392px] hidden md:flex' : 'right-3 flex sm:right-4 min-[84rem]:bottom-12'
+      className={`glass fixed bottom-[calc(82px+env(safe-area-inset-bottom))] right-3 z-10 flex-col rounded-2xl p-1 sm:bottom-28 sm:right-4 min-[84rem]:bottom-12 ${
+        isPanelOpen ? 'hidden md:flex' : 'flex'
       }`}
     >
       {onLocateUser && (

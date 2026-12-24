@@ -468,6 +468,7 @@ function additive(params: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMat
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
     ...params,
   });
 }

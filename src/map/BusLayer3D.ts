@@ -376,6 +376,7 @@ function additive(params: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMat
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true,
     ...params,
   });
 }
@@ -828,8 +829,25 @@ export class BusLayer3D implements CustomLayerInterface {
 
     gpu.batches.forEach((batch) => batch.begin());
 
+    const clipTest = new THREE.Vector4();
+    const mvp = new THREE.Matrix4().multiplyMatrices(
+      gpu.camera.projectionMatrix,
+      gpu.camera.matrixWorldInverse,
+    );
+
     for (const state of this.states.values()) {
       if (state.presence <= 0) continue;
+      // Frustum-cull off-screen buses (always keep selected bus) to slash GPU vertex load while zoomed in.
+      if (state.id !== this.selectedBusId) {
+        const pt = MercatorCoordinate.fromLngLat([state.lng, state.lat]);
+        clipTest
+          .set((pt.x - origin.x) / unitsPerMeter, (origin.y - pt.y) / unitsPerMeter, 0, 1)
+          .applyMatrix4(mvp);
+        const w = clipTest.w;
+        if (w <= 0 || Math.abs(clipTest.x) > w * 1.18 || Math.abs(clipTest.y) > w * 1.18) {
+          continue;
+        }
+      }
       // Ease-out, so buses settle into size instead of popping.
       const presence = 1 - (1 - state.presence) ** 3;
       const width = scale.width * presence;

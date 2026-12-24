@@ -47,6 +47,7 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
   let rafId = 0;
   let lastTime = 0;
   let notifiedTakeover = false;
+  let yieldUntil = 0;
 
   const notifyTakeover = () => {
     if (!notifiedTakeover) {
@@ -104,6 +105,24 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
 
     const dBearing = vBearing * dt + stepBearingDrag;
     const dPitch = vPitch * dt + stepPitchDrag;
+
+    // Never call jumpTo() while MapLibre's scrollZoom or dragPan is active (jumpTo calls stop()
+    // internally, which cancels active wheel-zoom easing and causes stuttering).
+    if (performance.now() < yieldUntil || map.scrollZoom.isActive() || map.dragPan.isActive()) {
+      vxForward = 0;
+      vxRight = 0;
+      vBearing = 0;
+      vPitch = 0;
+      pendingBearingDelta = 0;
+      pendingPitchDelta = 0;
+      if (keys.size > 0 || rightDragging) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+        notifiedTakeover = false;
+      }
+      return;
+    }
 
     // 3. Apply camera updates only while motion is actually visible (avoids sub-pixel jumpTo thrashing)
     const movingPan = Math.abs(vxForward) > 6 || Math.abs(vxRight) > 6;
@@ -251,6 +270,7 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
   // so cameraRig.jumpTo() never cancels MapLibre's active wheel-zoom animation.
   const onWheel = () => {
     clearInertia();
+    yieldUntil = performance.now() + 250;
   };
 
   window.addEventListener('keydown', onKeyDown);

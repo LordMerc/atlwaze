@@ -158,7 +158,8 @@ export function add3DBuildings(map: MapLibreMap, visible: boolean): void {
           height,
         ],
         'fill-extrusion-base': base,
-        'fill-extrusion-opacity': 0.9,
+        // Opaque 1.0 avoids MapLibre's 2-pass transparent depth+color building render (2x faster).
+        'fill-extrusion-opacity': 1,
         'fill-extrusion-vertical-gradient': true,
       },
     },
