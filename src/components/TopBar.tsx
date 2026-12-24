@@ -515,7 +515,11 @@ export function TopBar({
           isPanelOpen || isPlannerOpen ? 'hidden md:flex' : 'flex'
         } ${isPanelOpen ? 'lg:max-w-[calc(100vw-408px)]' : ''}`}
       >
-        <HeadwayBanner trains={feed.trains} onFocusTrain={onFocusTrain} />
+        <HeadwayBanner
+          trains={feed.trains}
+          suppressed={isPlannerOpen}
+          onFocusTrain={onFocusTrain}
+        />
         <ul className="flex gap-1.5">
           {CAMERA_PRESETS.map((preset) => (
             <li key={preset.id}>

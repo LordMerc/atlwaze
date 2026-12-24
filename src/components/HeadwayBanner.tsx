@@ -1,12 +1,9 @@
-import { Activity, ChevronRight } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef } from 'react';
+import { Activity, ChevronRight, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { LINES, RAIL_LINES } from '../data';
 import { analyzeHeadways, type HeadwayAlert, type LineHealth } from '../shared/headways';
 import type { TrainVehicle } from '../shared/types';
 import { LineBadge } from './LineFilterBar';
-
-const VIEWPORT_MARGIN = 12;
-const POPOVER_GAP = 8;
 
 const LINE_STATUS: Record<LineHealth['status'], { label: string; dot: string; text: string }> = {
   good: { label: 'Normal', dot: 'bg-emerald-400', text: 'text-emerald-300' },
@@ -16,58 +13,29 @@ const LINE_STATUS: Record<LineHealth['status'], { label: string; dot: string; te
 
 export interface HeadwayBannerProps {
   trains: readonly TrainVehicle[];
+  /** Temporarily steps aside while the left-side Trip Planner is open so they never overlap. */
+  suppressed?: boolean;
   onFocusTrain: (trainId: string) => void;
 }
 
-/** Headway status pill. Its popover opens in the top layer, so no parent can clip it. */
-export function HeadwayBanner({ trains, onFocusTrain }: HeadwayBannerProps) {
+/** Headway status pill + persistent panel (open by default on desktop until explicitly hidden). */
+export function HeadwayBanner({ trains, suppressed = false, onFocusTrain }: HeadwayBannerProps) {
   const health = useMemo(() => analyzeHeadways(trains), [trains]);
-  const popoverId = useId();
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-
-  /** Keeps the popover on screen, and opens it upward when the pill sits low on the page. */
-  const placePopover = useCallback(() => {
-    const button = buttonRef.current;
-    const popover = popoverRef.current;
-    if (!button || !popover) return;
-    const pill = button.getBoundingClientRect();
-    const width = Math.min(352, window.innerWidth - VIEWPORT_MARGIN * 2);
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(pill.left, window.innerWidth - width - VIEWPORT_MARGIN));
-    const opensUp = pill.top > window.innerHeight / 2;
-    const room = opensUp ? pill.top : window.innerHeight - pill.bottom;
-    Object.assign(popover.style, {
-      width: `${width}px`,
-      left: `${left}px`,
-      right: 'auto',
-      top: opensUp ? 'auto' : `${pill.bottom + POPOVER_GAP}px`,
-      bottom: opensUp ? `${window.innerHeight - pill.top + POPOVER_GAP}px` : 'auto',
-      maxHeight: `${room - POPOVER_GAP - VIEWPORT_MARGIN}px`,
-    });
-  }, []);
-
-  useEffect(() => {
-    window.addEventListener('resize', placePopover);
-    return () => window.removeEventListener('resize', placePopover);
-  }, [placePopover]);
+  const [isOpen, setIsOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false,
+  );
 
   const focusAlert = (alert: HeadwayAlert) => {
-    popoverRef.current?.hidePopover();
+    if (window.innerWidth < 768) setIsOpen(false);
     onFocusTrain(alert.trainIds[0]);
   };
 
   return (
-    <div
-      className="pointer-events-auto shrink-0"
-      onKeyDown={(event) => {
-        // Escape belongs to the open popover first, then to the app-level panels.
-        if (event.key === 'Escape' && popoverRef.current?.matches(':popover-open')) event.stopPropagation();
-      }}
-    >
+    <div className="pointer-events-auto shrink-0">
       <button
-        ref={buttonRef}
         type="button"
-        popoverTarget={popoverId}
+        aria-expanded={isOpen && !suppressed}
+        onClick={() => setIsOpen((open) => !open)}
         className={`flex h-8 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/80 px-3 text-[13px] font-semibold tabular-nums backdrop-blur-xl transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
           health.totalAlerts > 0
             ? 'border-amber-400/30 text-amber-200 hover:border-amber-400/50'
@@ -93,37 +61,48 @@ export function HeadwayBanner({ trains, onFocusTrain }: HeadwayBannerProps) {
         )}
       </button>
 
-      <div
-        ref={popoverRef}
-        id={popoverId}
-        popover="auto"
-        role="dialog"
-        aria-label="Headway health"
-        onBeforeToggle={(event) => event.newState === 'open' && placePopover()}
-        className="glass animate-drop overflow-y-auto rounded-2xl p-4 text-sm text-zinc-100"
-      >
-        <h2 className="font-sign text-lg font-bold leading-none text-white">Headways</h2>
-        <p className="mt-1.5 text-xs text-zinc-400">Average time between trains, estimated from their positions</p>
-
-        <ul className="mt-3 space-y-0.5">
-          {RAIL_LINES.map((line) => (
-            <LineHealthRow key={line} health={health.byLine[line]} />
-          ))}
-        </ul>
-
-        {health.alerts.length > 0 && (
-          <div className="mt-3 border-t border-white/10 pt-3">
-            <h3 className="text-xs text-zinc-400">Alerts</h3>
-            <ul className="-mx-2 mt-1">
-              {health.alerts.map((alert) => (
-                <li key={alert.id}>
-                  <AlertRow alert={alert} onSelect={() => focusAlert(alert)} />
-                </li>
-              ))}
-            </ul>
+      {isOpen && !suppressed && (
+        <aside
+          aria-label="Headway health"
+          className="glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-30 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-sign text-lg font-bold leading-none text-white">Headways</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Avg. time between trains, live from positions
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Hide headways"
+              onClick={() => setIsOpen(false)}
+              className="-mr-1 -mt-1 grid size-8 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white pointer-coarse:size-10"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
           </div>
-        )}
-      </div>
+
+          <ul className="mt-3 space-y-0.5">
+            {RAIL_LINES.map((line) => (
+              <LineHealthRow key={line} health={health.byLine[line]} />
+            ))}
+          </ul>
+
+          {health.alerts.length > 0 && (
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <h3 className="text-xs text-zinc-400">Alerts</h3>
+              <ul className="-mx-2 mt-1">
+                {health.alerts.map((alert) => (
+                  <li key={alert.id}>
+                    <AlertRow alert={alert} onSelect={() => focusAlert(alert)} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+      )}
     </div>
   );
 }
