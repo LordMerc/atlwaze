@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowUp, Plane, PlaneLanding, PlaneTakeoff, Video, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plane, PlaneLanding, PlaneTakeoff, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { CardinalDirection, FlightVehicle } from '../shared/types';
+import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
-import { DIRECTION_LABELS, PanelCloseButton, PulseDot } from './TrainInspector';
+import { DIRECTION_LABELS, PanelCloseButton } from './TrainInspector';
 
 const FEET_PER_METER = 3.28084;
 const KNOTS_PER_MPS = 1.94384;
@@ -158,42 +159,5 @@ function VerticalRate({ fpm }: { fpm: number }) {
         {fpm.toLocaleString()} <span className="text-sm font-semibold opacity-80">fpm</span>
       </span>
     </span>
-  );
-}
-
-interface FollowButtonProps {
-  /** What the chase cam would follow, e.g. "Flight". */
-  subject: string;
-  isFollowing: boolean;
-  onToggle: () => void;
-}
-
-/** Panel footer that starts and stops the chase cam. Shared with the streetcar inspector. */
-export function FollowButton({ subject, isFollowing, onToggle }: FollowButtonProps) {
-  return (
-    <div className="border-t border-white/10 px-4 py-2 md:p-3">
-      <button
-        type="button"
-        aria-pressed={isFollowing}
-        onClick={onToggle}
-        className={`flex h-11 w-full items-center justify-center gap-2.5 rounded-xl text-[15px] font-bold transition-colors md:h-12 ${
-          isFollowing
-            ? 'bg-emerald-400/15 text-emerald-200 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-400/25'
-            : 'bg-white text-zinc-950 hover:bg-zinc-200'
-        }`}
-      >
-        {isFollowing ? (
-          <>
-            <PulseDot />
-            Following — Exit Chase Cam
-          </>
-        ) : (
-          <>
-            <Video className="size-4.5" aria-hidden />
-            Follow {subject} (3D Chase Cam)
-          </>
-        )}
-      </button>
-    </div>
   );
 }

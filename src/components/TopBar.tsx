@@ -311,7 +311,7 @@ function BrandStatus({
         aria-controls={popoverId}
         aria-label={`ATLWAZE, ${style.label.toLowerCase()}. Show feed details`}
         onClick={() => setIsPinned((pinned) => !pinned)}
-        className="flex h-10 items-center gap-2.5 rounded-xl pl-1.5 pr-2.5 transition-colors hover:bg-white/5"
+        className="flex h-10 shrink-0 items-center gap-2.5 rounded-xl pl-1.5 pr-2.5 transition-colors hover:bg-white/5 active:bg-white/10"
       >
         <BrandMark />
         <span className="hidden font-sign text-xl font-bold tracking-wide text-white sm:block">
@@ -324,7 +324,8 @@ function BrandStatus({
             )}
             <span className={`relative size-2 rounded-full ${style.dot}`} />
           </span>
-          <span className="hidden sm:block">{style.label}</span>
+          {/* Phones show only the dot, except when trains are down: that must not be missed. */}
+          <span className={feed.isRailOffline ? '' : 'hidden sm:block'}>{style.label}</span>
         </span>
       </button>
 
@@ -362,7 +363,7 @@ function BrandStatus({
               className={`mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-lg font-semibold tabular-nums transition-colors ${
                 isCoolingDown
                   ? 'cursor-not-allowed bg-white/5 text-zinc-400'
-                  : 'bg-white/10 text-zinc-100 hover:bg-white/15'
+                  : 'bg-white/10 text-zinc-100 hover:bg-white/15 active:bg-white/20'
               }`}
             >
               <RefreshCw
@@ -509,7 +510,9 @@ export function TopBar({
           aria-label="Plan trip"
           onClick={onTogglePlanner}
           className={`relative flex h-10 shrink-0 items-center gap-2 rounded-xl px-3.5 text-[15px] font-semibold transition-colors ${
-            isPlannerOpen ? 'bg-white text-zinc-950 hover:bg-zinc-200' : 'bg-white/10 text-white hover:bg-white/15'
+            isPlannerOpen
+              ? 'bg-white text-zinc-950 hover:bg-zinc-200 active:bg-zinc-300'
+              : 'bg-white/10 text-white hover:bg-white/15 active:bg-white/20'
           }`}
         >
           <Route className="size-4" aria-hidden />

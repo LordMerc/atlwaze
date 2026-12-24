@@ -1,9 +1,10 @@
-import { BusFront, ChevronDown, MapPin, Video } from 'lucide-react';
-import { useState } from 'react';
+import { BusFront, MapPin } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useNow } from '../hooks/useTransitFeed';
 import type { BusNextStop, BusVehicle, CardinalDirection } from '../shared/types';
+import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
-import { DIRECTION_LABELS, PanelCloseButton, PulseDot } from './TrainInspector';
+import { DIRECTION_LABELS, PanelCloseButton } from './TrainInspector';
 
 const MPH_PER_MPS = 2.23694;
 const COMPASS: CardinalDirection[] = ['N', 'E', 'S', 'W'];
@@ -35,6 +36,11 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
   const [fleetNumber, setFleetNumber] = useState(bus?.label ?? busId);
   if (bus && bus.label !== fleetNumber) setFleetNumber(bus.label);
   const [showMore, setShowMore] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  // The footer button that opens the extra stats sits below them, so bring them into view.
+  useEffect(() => {
+    if (showMore) moreRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [showMore]);
 
   if (!bus) {
     return (
@@ -59,30 +65,12 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
       label={`Bus ${bus.label}`}
       onClose={onClose}
       footer={
-        <div className="border-t border-white/10 px-4 py-2 md:p-3">
-          <button
-            type="button"
-            aria-pressed={isFollowing}
-            onClick={onToggleFollow}
-            className={`flex h-11 w-full items-center justify-center gap-2.5 rounded-xl text-[15px] font-bold transition-colors md:h-12 ${
-              isFollowing
-                ? 'bg-emerald-400/15 text-emerald-200 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-400/25'
-                : 'bg-white text-zinc-950 hover:bg-zinc-200'
-            }`}
-          >
-            {isFollowing ? (
-              <>
-                <PulseDot />
-                Following — Exit Chase Cam
-              </>
-            ) : (
-              <>
-                <Video className="size-4.5" aria-hidden />
-                Follow Bus (3D Chase Cam)
-              </>
-            )}
-          </button>
-        </div>
+        <FollowButton
+          subject="Bus"
+          isFollowing={isFollowing}
+          onToggle={onToggleFollow}
+          details={{ isOpen: showMore, onToggle: () => setShowMore((open) => !open) }}
+        />
       }
     >
       <div className="px-4 pb-3 pt-1 md:p-5">
@@ -109,21 +97,8 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
 
         {bus.nextStop && <NextStopCard stop={bus.nextStop} />}
 
-        <button
-          type="button"
-          aria-expanded={showMore}
-          onClick={() => setShowMore((open) => !open)}
-          className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold text-zinc-400 transition-colors hover:text-zinc-200 md:hidden"
-        >
-          {showMore ? 'Less info' : 'More info'}
-          <ChevronDown
-            className={`size-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`}
-            aria-hidden
-          />
-        </button>
-
-        <div className={`md:block ${showMore ? 'block' : 'hidden'}`}>
-          <dl className="mt-2 grid grid-cols-2 gap-4 md:mt-5">
+        <div ref={moreRef} className={`md:block ${showMore ? 'block' : 'hidden'}`}>
+          <dl className="mt-3 grid grid-cols-2 gap-4 md:mt-5">
             <div>
               <dt className="text-[13px] text-zinc-300">Current speed</dt>
               <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">

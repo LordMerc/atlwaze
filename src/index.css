@@ -60,9 +60,60 @@
   }
 }
 
+/*
+ * Joins sibling buttons into one control: square inner corners and hairline dividers.
+ * Sets no display, so `flex` and `hidden` still work on the group, and the buttons keep their own
+ * fill. Buttons inside must not set their own radius at the same breakpoint.
+ */
+@utility btn-group {
+  & > * {
+    position: relative;
+    border-radius: 0;
+  }
+  & > * + * {
+    border-inline-start: 1px solid rgb(255 255 255 / 0.1);
+  }
+  & > :first-child {
+    border-start-start-radius: var(--btn-group-radius, 0.75rem);
+    border-end-start-radius: var(--btn-group-radius, 0.75rem);
+  }
+  & > :last-child {
+    border-start-end-radius: var(--btn-group-radius, 0.75rem);
+    border-end-end-radius: var(--btn-group-radius, 0.75rem);
+  }
+  /* The focus ring sits outside the button, so lift it over its neighbors. */
+  & > :focus-visible {
+    z-index: 1;
+  }
+}
+
+/* The same, stacked. */
+@utility btn-group-col {
+  & > * {
+    position: relative;
+    border-radius: 0;
+  }
+  & > * + * {
+    border-block-start: 1px solid rgb(255 255 255 / 0.1);
+  }
+  & > :first-child {
+    border-start-start-radius: var(--btn-group-radius, 0.75rem);
+    border-start-end-radius: var(--btn-group-radius, 0.75rem);
+  }
+  & > :last-child {
+    border-end-start-radius: var(--btn-group-radius, 0.75rem);
+    border-end-end-radius: var(--btn-group-radius, 0.75rem);
+  }
+  & > :focus-visible {
+    z-index: 1;
+  }
+}
+
 @layer base {
   :root {
     color-scheme: dark;
+    /* How far a phone bottom sheet reaches up the screen. Kept current by sheetInset.ts. */
+    --sheet-h: 0px;
   }
 
   html,
@@ -120,11 +171,11 @@
   opacity: 0.6;
 }
 
-/* Lift the attribution above the filter dock wherever the two would overlap. */
+/* Lift the attribution above the filter dock wherever the two would overlap, and above an open sheet. */
 @media (width < 84rem) {
   .maplibregl-ctrl-bottom-left,
   .maplibregl-ctrl-bottom-right {
-    bottom: 68px;
+    bottom: max(68px, calc(var(--sheet-h) + 4px));
   }
 }
 

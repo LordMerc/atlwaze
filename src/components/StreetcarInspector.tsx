@@ -2,7 +2,7 @@ import { MapPin, TramFront } from 'lucide-react';
 import { useNow } from '../hooks/useTransitFeed';
 import { getStreetcarSnapshotAt } from '../map/StreetcarLayer3D';
 import type { StreetcarInfo } from '../shared/types';
-import { FollowButton } from './FlightInspector';
+import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
 import { PanelCloseButton } from './TrainInspector';
 
