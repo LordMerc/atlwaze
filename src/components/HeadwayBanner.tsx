@@ -15,11 +15,18 @@ export interface HeadwayBannerProps {
   trains: readonly TrainVehicle[];
   /** Temporarily steps aside while the left-side Trip Planner is open so they never overlap. */
   suppressed?: boolean;
+  /** Smoothly slides down below the ATLWAZE status popover when hovered/opened. */
+  shiftDown?: boolean;
   onFocusTrain: (trainId: string) => void;
 }
 
 /** Headway status pill + persistent panel (open by default on desktop until explicitly hidden). */
-export function HeadwayBanner({ trains, suppressed = false, onFocusTrain }: HeadwayBannerProps) {
+export function HeadwayBanner({
+  trains,
+  suppressed = false,
+  shiftDown = false,
+  onFocusTrain,
+}: HeadwayBannerProps) {
   const health = useMemo(() => analyzeHeadways(trains), [trains]);
   const [isOpen, setIsOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : false,
@@ -64,7 +71,9 @@ export function HeadwayBanner({ trains, suppressed = false, onFocusTrain }: Head
       {isOpen && !suppressed && (
         <aside
           aria-label="Headway health"
-          className="glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-30 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px]"
+          className={`glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-20 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
+            shiftDown ? 'translate-y-[168px]' : 'translate-y-0'
+          }`}
         >
           <div className="flex items-start justify-between gap-2">
             <div>

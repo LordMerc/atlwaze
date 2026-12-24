@@ -246,7 +246,15 @@ const STATUS_STYLES = {
 
 const REFRESH_COOLDOWN_SECONDS = 5;
 
-function BrandStatus({ feed, showBuses }: { feed: TransitFeed; showBuses: boolean }) {
+function BrandStatus({
+  feed,
+  showBuses,
+  onOpenChange,
+}: {
+  feed: TransitFeed;
+  showBuses: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const popoverId = useId();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [isHovered, setIsHovered] = useState(false);
@@ -255,6 +263,10 @@ function BrandStatus({ feed, showBuses }: { feed: TransitFeed; showBuses: boolea
   const [cooldown, setCooldown] = useState(0);
   const isOpen = isHovered || isPinned;
   const isCoolingDown = cooldown > 0;
+
+  useEffect(() => {
+    onOpenChange?.(isOpen);
+  }, [isOpen, onOpenChange]);
 
   const status = feed.error !== null ? 'offline' : (feed.railSource ?? 'connecting');
   const style = STATUS_STYLES[status];
@@ -456,6 +468,7 @@ export function TopBar({
   onPickPreset,
 }: TopBarProps) {
   const searchRef = useRef<HTMLInputElement>(null);
+  const [brandOpen, setBrandOpen] = useState(false);
 
   // "/" jumps to search from anywhere on the map.
   useEffect(() => {
@@ -473,7 +486,7 @@ export function TopBar({
     <header className="pointer-events-none fixed inset-x-3 top-[calc(0.75rem+env(safe-area-inset-top))] z-40 flex flex-col items-start gap-2 sm:left-4 sm:right-auto sm:top-4">
       {/* Raised, so its menus open over the camera views below. */}
       <div className="glass pointer-events-auto relative z-10 flex w-full items-center gap-1 rounded-2xl p-1.5 sm:w-auto">
-        <BrandStatus feed={feed} showBuses={showBuses} />
+        <BrandStatus feed={feed} showBuses={showBuses} onOpenChange={setBrandOpen} />
         <span aria-hidden className="h-6 w-px shrink-0 bg-white/10" />
         <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 sm:w-60 sm:flex-none">
           <Search
@@ -518,6 +531,7 @@ export function TopBar({
         <HeadwayBanner
           trains={feed.trains}
           suppressed={isPlannerOpen}
+          shiftDown={brandOpen}
           onFocusTrain={onFocusTrain}
         />
         <ul className="flex gap-1.5">
