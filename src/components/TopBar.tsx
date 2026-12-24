@@ -172,7 +172,7 @@ export function StationCombobox({
           setActiveIndex(0);
         }}
         onKeyDown={handleKeyDown}
-        className="h-10 w-full truncate bg-transparent text-base font-medium text-zinc-100 outline-none placeholder:text-zinc-400 sm:text-sm"
+        className="h-10 w-full truncate bg-transparent text-base font-medium text-zinc-100 outline-none placeholder:text-zinc-400 sm:text-[15px]"
       />
       {isOpen && (
         <div
@@ -214,8 +214,8 @@ export function StationCombobox({
                 }`}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-zinc-100">{station.name}</span>
-                  <span className="block truncate text-xs text-zinc-400">{context}</span>
+                  <span className="block truncate text-[15px] font-semibold text-zinc-100">{station.name}</span>
+                  <span className="block truncate text-[13px] text-zinc-400">{context}</span>
                 </span>
                 <span className="flex gap-1" aria-hidden>
                   {station.lines.map((line) => (
@@ -314,10 +314,10 @@ function BrandStatus({
         className="flex h-10 items-center gap-2.5 rounded-xl pl-1.5 pr-2.5 transition-colors hover:bg-white/5"
       >
         <BrandMark />
-        <span className="hidden font-sign text-lg font-bold tracking-wide text-white sm:block">
+        <span className="hidden font-sign text-xl font-bold tracking-wide text-white sm:block">
           ATLWAZE
         </span>
-        <span className={`flex items-center gap-1.5 font-sign text-xs font-bold tracking-wide ${style.text}`}>
+        <span className={`flex items-center gap-1.5 font-sign text-[13px] font-bold tracking-wide ${style.text}`}>
           <span className="relative flex size-2">
             {style.pulses && (
               <span className={`absolute inset-0 animate-ping rounded-full opacity-60 ${style.dot}`} />
@@ -508,7 +508,7 @@ export function TopBar({
           aria-pressed={isPlannerOpen}
           aria-label="Plan trip"
           onClick={onTogglePlanner}
-          className={`relative flex h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ${
+          className={`relative flex h-10 shrink-0 items-center gap-2 rounded-xl px-3.5 text-[15px] font-semibold transition-colors ${
             isPlannerOpen ? 'bg-white text-zinc-950 hover:bg-zinc-200' : 'bg-white/10 text-white hover:bg-white/15'
           }`}
         >
@@ -540,7 +540,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => onPickPreset(preset)}
-                className="h-8 whitespace-nowrap rounded-full border border-white/10 bg-zinc-950/80 px-3 text-[13px] font-medium text-zinc-300 backdrop-blur-xl transition-colors hover:border-white/25 hover:text-white active:bg-zinc-800 pointer-coarse:h-10 pointer-coarse:px-3.5"
+                className="h-9 whitespace-nowrap rounded-full border border-white/10 bg-zinc-950/80 px-3.5 text-sm font-medium text-zinc-200 backdrop-blur-xl transition-colors hover:border-white/25 hover:text-white active:bg-zinc-800 pointer-coarse:h-10 pointer-coarse:px-4"
               >
                 {preset.label}
               </button>

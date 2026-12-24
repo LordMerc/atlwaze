@@ -1,5 +1,12 @@
-import type { CardinalDirection, MartaRailLine, PlannedTrip, TripLeg } from '../shared/types';
-import { getStationVertexIndex, LINES, RAIL_LINES } from './lines';
+import type {
+  CardinalDirection,
+  MartaRailLine,
+  PlannedTrip,
+  TrainArrivalPrediction,
+  TrainVehicle,
+  TripLeg,
+} from '../shared/types';
+import { getStationTrackProgress, getStationVertexIndex, LINES, RAIL_LINES } from './lines';
 import { STATIONS_BY_ID } from './stations';
 
 const TRANSFER_MINUTES = 5;
@@ -206,4 +213,72 @@ export function planMartaTrip(fromStationId: string, toStationId: string): Plann
     // Legs meet at the same station vertex, so drop the repeat.
     pathCoordinates: legs.flatMap((leg, index) => getLegCoordinates(leg).slice(index === 0 ? 0 : 1)),
   };
+}
+
+export interface BoardingTrainMatch {
+  trainId: string;
+  line: MartaRailLine;
+  waitingSeconds: number;
+  waitingTimeText: string;
+  isTracked: boolean;
+}
+
+/**
+ * Finds the next incoming train for Leg 1 of a planned trip, preferring live station
+ * arrival predictions and falling back to the closest approaching train on the track.
+ */
+export function findNextBoardingTrain(
+  trip: PlannedTrip | null,
+  originArrivals: readonly TrainArrivalPrediction[],
+  trains: readonly TrainVehicle[],
+): BoardingTrainMatch | null {
+  const firstLeg = trip?.legs[0];
+  if (!firstLeg) return null;
+
+  const matchingArrivals = originArrivals
+    .filter((a) => a.line === firstLeg.line && a.direction === firstLeg.direction)
+    .sort((a, b) => a.waitingSeconds - b.waitingSeconds);
+
+  if (matchingArrivals.length > 0) {
+    const next = matchingArrivals[0];
+    return {
+      trainId: next.trainId,
+      line: firstLeg.line,
+      waitingSeconds: next.waitingSeconds,
+      waitingTimeText: next.waitingTimeText,
+      isTracked: trains.some((t) => t.id === next.trainId),
+    };
+  }
+
+  const fromProg = getStationTrackProgress(firstLeg.line, firstLeg.fromStationId);
+  const forward = firstLeg.direction === 'S' || firstLeg.direction === 'E';
+  let closest: TrainVehicle | null = null;
+  let closestGap = Infinity;
+
+  for (const train of trains) {
+    if (train.line !== firstLeg.line || train.direction !== firstLeg.direction) continue;
+    const approaching = forward
+      ? train.progress <= fromProg + 0.015
+      : train.progress >= fromProg - 0.015;
+    if (!approaching) continue;
+    const gap = Math.abs(fromProg - train.progress);
+    if (gap < closestGap) {
+      closestGap = gap;
+      closest = train;
+    }
+  }
+
+  if (!closest) return null;
+  return {
+    trainId: closest.id,
+    line: firstLeg.line,
+    waitingSeconds: closest.waitingSeconds,
+    waitingTimeText: closest.status === 'BOARDING' ? 'BRD' : '',
+    isTracked: true,
+  };
+}
+
+/** Formats a unix timestamp (ms) into a concise local clock time like "9:12 PM". */
+export function formatClockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }

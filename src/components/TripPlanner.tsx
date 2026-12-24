@@ -1,14 +1,8 @@
 import { ArrowRight, ArrowUpDown, BusFront, ChevronDown, Clock, Shuffle } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
-import { LINES, STATIONS_BY_ID } from '../data';
+import { formatClockTime, LINES, STATIONS_BY_ID, type BoardingTrainMatch } from '../data';
 import { secondsRemaining, useNow } from '../hooks/useTransitFeed';
-import type {
-  BusVehicle,
-  PlannedTrip,
-  StationInfo,
-  TrainArrivalPrediction,
-  TripLeg,
-} from '../shared/types';
+import type { BusVehicle, PlannedTrip, StationInfo, TripLeg } from '../shared/types';
 import { LineBadge } from './LineFilterBar';
 import { MobileSheet } from './MobileSheet';
 import { StationCombobox } from './TopBar';
@@ -18,11 +12,12 @@ interface TripPlannerProps {
   fromId: string | null;
   toId: string | null;
   trip: PlannedTrip | null;
-  originArrivals?: TrainArrivalPrediction[];
+  boardingTrain?: BoardingTrainMatch | null;
   buses?: BusVehicle[];
   lastUpdated?: number | null;
   onChangeFrom: (stationId: string | null) => void;
   onChangeTo: (stationId: string | null) => void;
+  onSelectTrain?: (trainId: string) => void;
   onSelectBus?: (busId: string) => void;
   onClear: () => void;
   onClose: () => void;
@@ -32,11 +27,12 @@ export function TripPlanner({
   fromId,
   toId,
   trip,
-  originArrivals = [],
+  boardingTrain = null,
   buses = [],
   lastUpdated = null,
   onChangeFrom,
   onChangeTo,
+  onSelectTrain,
   onSelectBus,
   onClear,
   onClose,
@@ -63,16 +59,16 @@ export function TripPlanner({
     hint = 'No rail route connects these stations.';
   }
 
-  // Find the next live train matching Leg 1's line & direction at the origin station
-  const firstLeg = trip?.legs[0];
-  const nextTrainSeconds = (() => {
-    if (!firstLeg || originArrivals.length === 0) return null;
-    const matching = originArrivals
-      .filter((a) => a.line === firstLeg.line && a.direction === firstLeg.direction)
-      .map((a) => secondsRemaining(a.waitingSeconds, lastUpdated, now))
-      .sort((a, b) => a - b);
-    return matching[0] ?? null;
-  })();
+  // Live countdown & clock arrival times for Leg 1 and the destination
+  const nextTrainSeconds = boardingTrain
+    ? secondsRemaining(boardingTrain.waitingSeconds, lastUpdated, now)
+    : null;
+  const boardAtMs = nextTrainSeconds !== null ? now + nextTrainSeconds * 1000 : null;
+  const arriveAtMs = trip
+    ? (boardAtMs ?? now) + Math.round(trip.totalMinutes) * 60_000
+    : null;
+  const boardTimeText = boardAtMs !== null ? formatClockTime(boardAtMs) : null;
+  const arriveTimeText = arriveAtMs !== null ? formatClockTime(arriveAtMs) : null;
 
   const destinationStation = trip ? STATIONS_BY_ID[trip.toStationId] : undefined;
   const connectingBuses =
@@ -138,7 +134,11 @@ export function TripPlanner({
     >
       {trip ? (
         <div className="border-t border-white/10 px-4 pb-4 pt-2.5 md:px-5 md:py-4">
-          <TripSummary trip={trip} nextTrainSeconds={nextTrainSeconds} />
+          <TripSummary
+            trip={trip}
+            nextTrainSeconds={nextTrainSeconds}
+            arriveTimeText={arriveTimeText}
+          />
 
           {/* Clean unified step-by-step timeline with no duplicate transfer station rows */}
           <ol className="mt-3 md:mt-5">
@@ -150,13 +150,17 @@ export function TripPlanner({
                 isLast={index === trip.legs.length - 1}
                 nextLeg={trip.legs[index + 1]}
                 nextTrainSeconds={index === 0 ? nextTrainSeconds : null}
+                boardTimeText={index === 0 ? boardTimeText : null}
+                arriveTimeText={index === trip.legs.length - 1 ? arriveTimeText : null}
+                boardingTrainId={index === 0 && boardingTrain?.isTracked ? boardingTrain.trainId : null}
+                onSelectTrain={onSelectTrain}
               />
             ))}
           </ol>
 
           {destinationStation && connectingBuses.length > 0 && (
             <div className="mt-5 border-t border-white/10 pt-4">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-300">
                 <BusFront className="size-3.5" aria-hidden />
                 Next buses near {destinationStation.name}
               </p>
@@ -172,9 +176,9 @@ export function TripPlanner({
                         <span className="shrink-0 rounded-md bg-cyan-500/20 px-1.5 py-0.5 font-sign text-xs font-bold text-cyan-200">
                           {item.bus.routeId ? `Rt ${item.bus.routeId}` : 'Bus'}
                         </span>
-                        <span className="truncate text-xs text-zinc-300">{item.stopLabel}</span>
+                        <span className="truncate text-sm text-zinc-200">{item.stopLabel}</span>
                       </div>
-                      <span className="shrink-0 font-sign text-xs font-bold tabular-nums text-emerald-300">
+                      <span className="shrink-0 font-sign text-sm font-bold tabular-nums text-emerald-300">
                         {item.etaText}
                       </span>
                     </button>
@@ -185,7 +189,7 @@ export function TripPlanner({
           )}
         </div>
       ) : (
-        <p className="px-4 pb-4 text-sm text-zinc-400 md:px-5 md:pb-5">{hint}</p>
+        <p className="px-4 pb-4 text-[15px] text-zinc-300 md:px-5 md:pb-5">{hint}</p>
       )}
     </MobileSheet>
   );
@@ -201,7 +205,7 @@ interface StationFieldProps {
 function StationField({ label, stationId, onPick, inputRef }: StationFieldProps) {
   return (
     <div className="flex items-center gap-2 pl-3 pr-2">
-      <span aria-hidden className="w-9 shrink-0 text-xs font-medium text-zinc-400">
+      <span aria-hidden className="w-10 shrink-0 text-sm font-medium text-zinc-400">
         {label}
       </span>
       <StationCombobox
@@ -220,9 +224,11 @@ function StationField({ label, stationId, onPick, inputRef }: StationFieldProps)
 function TripSummary({
   trip,
   nextTrainSeconds,
+  arriveTimeText,
 }: {
   trip: PlannedTrip;
   nextTrainSeconds: number | null;
+  arriveTimeText: string | null;
 }) {
   return (
     // On phones the total sits beside the line chain; on desktop the two stack.
@@ -235,7 +241,7 @@ function TripSummary({
             <LineBadge line={leg.line} />
           </span>
         ))}
-        <span className="ml-auto text-xs font-medium text-zinc-400">
+        <span className="ml-auto text-sm font-medium text-zinc-300">
           {trip.transfers === 0 ? 'Direct ride' : plural(trip.transfers, 'transfer')}
         </span>
       </div>
@@ -245,14 +251,19 @@ function TripSummary({
           {Math.round(trip.totalMinutes)}{' '}
           <span className="text-xl font-semibold text-zinc-400">min</span>
         </p>
-        <div className="col-start-2 row-start-2 text-sm tabular-nums leading-snug text-zinc-300 max-md:flex max-md:items-baseline max-md:justify-between md:text-right">
-          <p>{plural(trip.totalStops, 'stop')}</p>
-          {nextTrainSeconds !== null && (
-            <p className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 md:mt-0.5">
-              <Clock className="size-3" aria-hidden />
-              {formatNextTrain(nextTrainSeconds)}
-            </p>
+        <div className="col-start-2 row-start-2 text-sm tabular-nums leading-snug text-zinc-200 max-md:flex max-md:flex-wrap max-md:items-baseline max-md:justify-between max-md:gap-x-3 md:text-right">
+          {arriveTimeText && (
+            <p className="text-[15px] font-semibold text-white">Arrive {arriveTimeText}</p>
           )}
+          <p className="text-sm text-zinc-300">
+            {plural(trip.totalStops, 'stop')}
+            {nextTrainSeconds !== null && (
+              <span className="ml-2 inline-flex items-center gap-1 font-semibold text-emerald-400">
+                <Clock className="size-3.5" aria-hidden />
+                {formatNextTrain(nextTrainSeconds)}
+              </span>
+            )}
+          </p>
         </div>
       </div>
     </div>
@@ -265,9 +276,23 @@ interface LegStepProps {
   isLast: boolean;
   nextLeg: TripLeg | undefined;
   nextTrainSeconds: number | null;
+  boardTimeText: string | null;
+  arriveTimeText: string | null;
+  boardingTrainId: string | null;
+  onSelectTrain?: (trainId: string) => void;
 }
 
-function LegStep({ leg, isFirst, isLast, nextLeg, nextTrainSeconds }: LegStepProps) {
+function LegStep({
+  leg,
+  isFirst,
+  isLast,
+  nextLeg,
+  nextTrainSeconds,
+  boardTimeText,
+  arriveTimeText,
+  boardingTrainId,
+  onSelectTrain,
+}: LegStepProps) {
   const intermediateIds = leg.stationIds.slice(1, -1);
   const color = LINES[leg.line].color;
 
@@ -286,18 +311,33 @@ function LegStep({ leg, isFirst, isLast, nextLeg, nextTrainSeconds }: LegStepPro
             className="absolute left-0 top-0.5 size-4 rounded-full border-[3px] border-zinc-950 bg-white"
           />
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[15px] font-semibold leading-5 text-white">
+            <p className="text-base font-semibold leading-5 text-white">
               {stationName(leg.fromStationId)}
             </p>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+            <span className="rounded bg-white/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-zinc-200">
               Start
             </span>
           </div>
-          {nextTrainSeconds !== null && (
-            <p className="mt-1 text-xs font-medium text-emerald-400 tabular-nums">
-              Next {LINES[leg.line].shortName} train {formatNextTrain(nextTrainSeconds).toLowerCase()}
-            </p>
-          )}
+          {nextTrainSeconds !== null &&
+            (boardingTrainId && onSelectTrain ? (
+              <button
+                type="button"
+                onClick={() => onSelectTrain(boardingTrainId)}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-md text-left text-sm font-medium text-emerald-400 tabular-nums transition-colors hover:text-emerald-300"
+              >
+                Next {LINES[leg.line].shortName} train {formatNextTrain(nextTrainSeconds).toLowerCase()}
+                {boardTimeText && nextTrainSeconds > 30 && (
+                  <span className="text-zinc-400">· {boardTimeText}</span>
+                )}
+              </button>
+            ) : (
+              <p className="mt-1 text-sm font-medium text-emerald-400 tabular-nums">
+                Next {LINES[leg.line].shortName} train {formatNextTrain(nextTrainSeconds).toLowerCase()}
+                {boardTimeText && nextTrainSeconds > 30 && (
+                  <span className="ml-1.5 text-zinc-400">· {boardTimeText}</span>
+                )}
+              </p>
+            ))}
         </div>
       )}
 
@@ -308,24 +348,24 @@ function LegStep({ leg, isFirst, isLast, nextLeg, nextTrainSeconds }: LegStepPro
           className="absolute inset-y-0 left-1 w-2"
           style={{ backgroundColor: color, boxShadow: `0 0 14px -2px ${color}` }}
         />
-        <p className="flex items-center gap-2 text-sm text-zinc-100">
+        <p className="flex items-center gap-2 text-[15px] text-zinc-100">
           <LineBadge line={leg.line} />
           <span className="min-w-0 truncate">toward {leg.headsign}</span>
         </p>
         {intermediateIds.length > 0 ? (
-          <details className="group mt-1.5 text-[13px] text-zinc-400">
-            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded tabular-nums hover:text-zinc-200 [&::-webkit-details-marker]:hidden">
+          <details className="group mt-1.5 text-sm text-zinc-300">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded tabular-nums hover:text-white [&::-webkit-details-marker]:hidden">
               {plural(leg.stopsCount, 'stop')} · {Math.round(leg.estimatedMinutes)} min
-              <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" aria-hidden />
+              <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
             </summary>
-            <ul className="mt-1.5 space-y-1 border-l border-white/10 pl-2.5">
+            <ul className="mt-1.5 space-y-1 border-l border-white/10 pl-2.5 text-zinc-300">
               {intermediateIds.map((id) => (
                 <li key={id}>{stationName(id)}</li>
               ))}
             </ul>
           </details>
         ) : (
-          <p className="mt-1.5 text-[13px] tabular-nums text-zinc-400">
+          <p className="mt-1.5 text-sm tabular-nums text-zinc-300">
             {plural(leg.stopsCount, 'stop')} · {Math.round(leg.estimatedMinutes)} min
           </p>
         )}
@@ -338,15 +378,15 @@ function LegStep({ leg, isFirst, isLast, nextLeg, nextTrainSeconds }: LegStepPro
             aria-hidden
             className="absolute left-0 top-3 size-4 rounded-full border-[3px] border-zinc-950 bg-amber-300"
           />
-          <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2">
+          <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                <Shuffle className="size-3.5 text-amber-300" aria-hidden />
+              <p className="flex items-center gap-1.5 text-[15px] font-semibold text-white">
+                <Shuffle className="size-4 text-amber-300" aria-hidden />
                 Transfer at {stationName(leg.toStationId)}
               </p>
-              <span className="text-xs font-medium tabular-nums text-amber-200">~5 min</span>
+              <span className="text-sm font-medium tabular-nums text-amber-200">~5 min</span>
             </div>
-            <p className="mt-0.5 text-xs text-zinc-300">
+            <p className="mt-0.5 text-[13px] text-zinc-200">
               Switch to {LINES[nextLeg.line].name} toward {nextLeg.headsign}
             </p>
           </div>
@@ -363,14 +403,14 @@ function LegStep({ leg, isFirst, isLast, nextLeg, nextTrainSeconds }: LegStepPro
           />
           <span
             aria-hidden
-            className="absolute left-0 top-1.5 size-4 rounded-full border-[3px] border-zinc-950 bg-amber-300"
+            className="absolute left-0 top-1.5 size-4 rounded-full border-[3px] border-zinc-950 bg-emerald-400"
           />
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[15px] font-semibold leading-5 text-white">
+            <p className="text-base font-semibold leading-5 text-white">
               {stationName(leg.toStationId)}
             </p>
-            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-              Arrive
+            <span className="rounded bg-emerald-400/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-emerald-300">
+              {arriveTimeText ? `Arrive ${arriveTimeText}` : 'Arrive'}
             </span>
           </div>
         </div>

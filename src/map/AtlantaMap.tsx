@@ -12,12 +12,15 @@ import {
   type PaddingOptions,
 } from 'maplibre-gl';
 import {
+  formatClockTime,
   getLegCoordinates,
   getStationTrackProgress,
   LINES,
   STATIONS,
   STATIONS_BY_ID,
+  type BoardingTrainMatch,
 } from '../data';
+import { secondsRemaining } from '../hooks/useTransitFeed';
 import type {
   BusVehicle,
   CameraPreset,
@@ -46,7 +49,15 @@ import {
   zoomExpression,
   type ZoomStops,
 } from './mapStyles';
-import { clamp, dampFactor, lerp, lerpAngle, offsetLngLat } from './trackMath';
+import {
+  clamp,
+  dampFactor,
+  haversineMeters,
+  lerp,
+  lerpAngle,
+  offsetLngLat,
+  samplePolylineAtProgress,
+} from './trackMath';
 import { BADGE_FADE_ZOOM, DEFAULT_TRAIN_STYLE, TrainLayer3D } from './TrainLayer3D';
 
 export interface AtlantaMapProps {
@@ -64,6 +75,8 @@ export interface AtlantaMapProps {
   followTrainId: string | null;
   selectedStationId: string | null;
   plannedTrip: PlannedTrip | null;
+  boardingTrain?: BoardingTrainMatch | null;
+  lastUpdated?: number | null;
   cameraPresetTarget: CameraPreset | null;
   cameraCommand: { type: 'reset' | 'zoomIn' | 'zoomOut' | 'togglePitch'; nonce: number } | null;
   selectedBusId?: string | null;
@@ -113,6 +126,7 @@ const SOURCE = {
   buses: 'atl-buses',
   busNextStop: 'atl-bus-next-stop',
   trip: 'atl-trip',
+  tripApproach: 'atl-trip-approach',
 } as const;
 
 /** The slice of GeoJSON this map uses; the ambient `GeoJSON` types are not a direct dependency. */
@@ -456,24 +470,141 @@ function setSourceData(map: MapLibreMap, id: string, data: FeatureCollection): v
   map.getSource<GeoJSONSource>(id)?.setData(data);
 }
 
-function createPin(label: string, color: string): HTMLElement {
+function createPin(
+  label: string,
+  color: string,
+  options?: { stemHeight?: number; badge?: string },
+): { element: HTMLElement; badgeEl: HTMLElement | null } {
   const pin = document.createElement('div');
   pin.style.cssText =
     'display:flex;flex-direction:column;align-items:center;pointer-events:none;' +
-    'filter:drop-shadow(0 4px 10px rgb(0 0 0 / .6))';
+    'filter:drop-shadow(0 4px 12px rgb(0 0 0 / .65))';
   const tag = document.createElement('div');
-  tag.textContent = label;
   tag.style.cssText =
-    `background:${color};color:#14120b;font:700 12px/1 'Barlow Semi Condensed',system-ui,sans-serif;` +
-    'padding:6px 9px;border-radius:8px;white-space:nowrap';
+    `display:inline-flex;align-items:center;gap:6px;background:${color};color:#14120b;` +
+    "font:700 13px/1 'Barlow Semi Condensed',system-ui,sans-serif;" +
+    'padding:6px 10px;border-radius:9px;white-space:nowrap';
+  const text = document.createElement('span');
+  text.textContent = label;
+  tag.append(text);
+
+  let badgeEl: HTMLElement | null = null;
+  if (options?.badge !== undefined) {
+    badgeEl = document.createElement('span');
+    badgeEl.textContent = options.badge;
+    badgeEl.style.cssText =
+      'background:rgba(9,13,22,0.86);color:#ecfdf5;font-variant-numeric:tabular-nums;' +
+      'padding:3px 6px;border-radius:6px;font-size:12px;line-height:1';
+    if (!options.badge) badgeEl.style.display = 'none';
+    tag.append(badgeEl);
+  }
+
   const stem = document.createElement('div');
-  stem.style.cssText = `width:2px;height:16px;background:${color}`;
+  stem.style.cssText = `width:2px;height:${options?.stemHeight ?? 16}px;background:${color}`;
   const foot = document.createElement('div');
   foot.style.cssText =
     `width:12px;height:12px;margin-bottom:-6px;border-radius:50%;background:${color};` +
     'border:3px solid #14120b;box-sizing:border-box';
   pin.append(tag, stem, foot);
-  return pin;
+  return { element: pin, badgeEl };
+}
+
+function createBoardingPill(
+  color: string,
+  onClick: () => void,
+): { element: HTMLElement; etaEl: HTMLElement } {
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.style.cssText =
+    `display:inline-flex;align-items:center;gap:6px;pointer-events:auto;cursor:pointer;` +
+    `background:rgba(9,13,22,0.92);color:#f8fafc;border:1.5px solid ${color};` +
+    `box-shadow:0 4px 16px rgba(0,0,0,0.65),0 0 14px ${color}55;` +
+    "font:700 13px/1 'Barlow Semi Condensed',system-ui,sans-serif;" +
+    'padding:6px 10px;border-radius:999px;white-space:nowrap;backdrop-filter:blur(8px);' +
+    'font-variant-numeric:tabular-nums';
+  pill.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+
+  const dot = document.createElement('span');
+  dot.style.cssText = `width:8px;height:8px;border-radius:999px;background:${color};box-shadow:0 0 8px ${color};flex-shrink:0`;
+
+  const prefix = document.createElement('span');
+  prefix.textContent = 'Your train';
+  prefix.style.cssText = 'color:#cbd5e1;font-weight:600';
+
+  const sep = document.createElement('span');
+  sep.textContent = '·';
+  sep.style.cssText = 'color:#64748b';
+
+  const etaEl = document.createElement('span');
+  etaEl.style.cssText = 'color:#6ee7b7;font-weight:700';
+
+  pill.append(dot, prefix, sep, etaEl);
+  return { element: pill, etaEl };
+}
+
+function formatBoardingPillEta(
+  boarding: BoardingTrainMatch,
+  lastUpdated: number | null,
+  nowMs: number,
+): string | null {
+  if (/^(brd|board|arr)/i.test(boarding.waitingTimeText)) return null;
+  const remaining = secondsRemaining(boarding.waitingSeconds, lastUpdated, nowMs);
+  if (remaining <= 30) return null;
+  if (remaining < 60) return `${remaining}s`;
+  return `${Math.round(remaining / 60)} min`;
+}
+
+function tripApproachData(
+  trip: PlannedTrip | null,
+  boarding: BoardingTrainMatch | null,
+  trains: readonly TrainVehicle[],
+  trainLayer: TrainLayer3D | null,
+): FeatureCollection {
+  const firstLeg = trip?.legs[0];
+  if (!trip || !firstLeg || !boarding) return { type: 'FeatureCollection', features: [] };
+
+  const train = trains.find((t) => t.id === boarding.trainId);
+  const origin = STATIONS_BY_ID[firstLeg.fromStationId];
+  if (!train || !origin) return { type: 'FeatureCollection', features: [] };
+
+  const fromProg = getStationTrackProgress(firstLeg.line, firstLeg.fromStationId);
+  const forward = firstLeg.direction === 'S' || firstLeg.direction === 'E';
+  // Hide trail once the train is right at or past the boarding platform.
+  if (Math.abs(fromProg - train.progress) < 0.004) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  if (forward ? train.progress > fromProg + 0.005 : train.progress < fromProg - 0.005) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const lineCoords = LINES[firstLeg.line].coordinates;
+  const pose = trainLayer?.getInterpolatedTrainPosition(train.id);
+  const steps = 20;
+  const coords: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    if (i === 0 && pose) {
+      coords.push([pose.lng, pose.lat]);
+    } else if (i === steps) {
+      coords.push([origin.lng, origin.lat]);
+    } else {
+      const sample = samplePolylineAtProgress(lineCoords, lerp(train.progress, fromProg, i / steps));
+      coords.push([sample.lng, sample.lat]);
+    }
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { color: LINES[firstLeg.line].color },
+        geometry: { type: 'LineString', coordinates: coords },
+      },
+    ],
+  };
 }
 
 function addTransitLayers(map: MapLibreMap): void {
@@ -490,6 +621,10 @@ function addTransitLayers(map: MapLibreMap): void {
     maxzoom: 15,
   });
   map.addSource(SOURCE.trip, { type: 'geojson', data: tripData(null) });
+  map.addSource(SOURCE.tripApproach, {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: [] },
+  });
   map.addSource(SOURCE.streetcarStops, {
     type: 'geojson',
     data: buildStreetcarStopsGeoJSON() as never,
@@ -538,6 +673,19 @@ function addTransitLayers(map: MapLibreMap): void {
       'line-width': zoomExpression([[9, 1.8], [12, 3.4], [15, 5], [18, 9]], 1, 'weight'),
       'line-opacity': 0.74,
       'line-offset': lineOffset,
+    },
+  });
+
+  map.addLayer({
+    id: 'atl-trip-approach-line',
+    type: 'line',
+    source: SOURCE.tripApproach,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['coalesce', ['get', 'color'], '#60a5fa'],
+      'line-width': zoomExpression([[9, 2.5], [12, 4.5], [15, 7], [18, 11]]),
+      'line-dasharray': [1.8, 2.2],
+      'line-opacity': 0.72,
     },
   });
 
@@ -1009,6 +1157,8 @@ export function AtlantaMap(props: AtlantaMapProps) {
     followTrainId,
     selectedStationId,
     plannedTrip,
+    boardingTrain = null,
+    lastUpdated = null,
     cameraPresetTarget,
     cameraCommand,
     selectedBusId = null,
@@ -1023,6 +1173,13 @@ export function AtlantaMap(props: AtlantaMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const userMarkerRef = useRef<Marker | null>(null);
+  const boardingMarkerRef = useRef<{
+    marker: Marker;
+    etaEl: HTMLElement;
+    trainId: string;
+    line: string;
+  } | null>(null);
+  const arriveBadgeElRef = useRef<HTMLElement | null>(null);
   const landmarkLayerRef = useRef<LandmarkLayer3D | null>(null);
   const streetcarLayerRef = useRef<StreetcarLayer3D | null>(null);
   const planeLayerRef = useRef<PlaneLayer3D | null>(null);
@@ -1097,6 +1254,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
     let labelTimer = 0;
     let labelsMoved = false;
     let trainBadgeTimer = 0;
+    let boardingEtaTimer = 0;
     let lastCameraMoveAt = 0;
     const markCameraMoved = () => {
       lastCameraMoveAt = performance.now();
@@ -1186,6 +1344,29 @@ export function AtlantaMap(props: AtlantaMapProps) {
       });
     };
 
+    const updateBoardingMarker = (dt: number) => {
+      const active = boardingMarkerRef.current;
+      const { boardingTrain: current, lastUpdated: updated = null } = propsRef.current;
+      if (!active || !current) return;
+
+      const pose = trainLayer.getInterpolatedTrainPosition(active.trainId);
+      if (pose) {
+        active.marker.setLngLat([pose.lng, pose.lat]);
+      }
+
+      boardingEtaTimer += dt;
+      if (boardingEtaTimer >= 1) {
+        boardingEtaTimer = 0;
+        const etaText = formatBoardingPillEta(current, updated, Date.now());
+        if (etaText) {
+          active.etaEl.textContent = etaText;
+          active.marker.getElement().style.display = 'inline-flex';
+        } else {
+          active.marker.getElement().style.display = 'none';
+        }
+      }
+    };
+
     const landmarkLayer = new LandmarkLayer3D({ visible: propsRef.current.show3DBuildings });
     const streetcarLayer = new StreetcarLayer3D({ visible: propsRef.current.visibleLines.STREETCAR });
     const planeLayer = new PlaneLayer3D();
@@ -1202,6 +1383,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
         chaseVehicle(step);
         moveBusLabels(step);
         moveTrainBadges(step);
+        updateBoardingMarker(step);
       },
     });
 
@@ -1315,6 +1497,9 @@ export function AtlantaMap(props: AtlantaMapProps) {
       planeLayer.dispose();
       busLayer.dispose();
       trainLayer.dispose();
+      boardingMarkerRef.current?.marker.remove();
+      boardingMarkerRef.current = null;
+      arriveBadgeElRef.current = null;
       map.remove();
       mapRef.current = null;
       landmarkLayerRef.current = null;
@@ -1634,28 +1819,54 @@ export function AtlantaMap(props: AtlantaMapProps) {
     const destination = STATIONS_BY_ID[plannedTrip.toStationId];
     const markers: Marker[] = [];
     if (origin) {
+      const startPin = createPin(`Start · ${origin.name}`, '#ffffff');
       markers.push(
-        new Marker({ element: createPin(`Start · ${origin.name}`, '#ffffff'), anchor: 'bottom' }).setLngLat([
+        new Marker({ element: startPin.element, anchor: 'bottom' }).setLngLat([
           origin.lng,
           origin.lat,
         ]),
       );
     }
-    // Add Transfer pins between legs so riders can see exactly where to switch trains
+    // Add Transfer pins between legs so riders can see exactly where to switch trains.
+    // Raise the stem when close to Start or Arrive so labels never collide (e.g. Vine City <-> Five Points).
     for (let i = 0; i < plannedTrip.legs.length - 1; i++) {
       const transferStation = STATIONS_BY_ID[plannedTrip.legs[i].toStationId];
       if (transferStation) {
+        const nearOrigin =
+          origin &&
+          haversineMeters([origin.lng, origin.lat], [transferStation.lng, transferStation.lat]) <
+            2400;
+        const nearDest =
+          destination &&
+          haversineMeters(
+            [destination.lng, destination.lat],
+            [transferStation.lng, transferStation.lat],
+          ) < 2400;
+        const transferPin = createPin(`Transfer · ${transferStation.name}`, '#fbbf24', {
+          stemHeight: nearOrigin || nearDest ? 50 : 16,
+        });
         markers.push(
           new Marker({
-            element: createPin(`Transfer · ${transferStation.name}`, '#fbbf24'),
+            element: transferPin.element,
             anchor: 'bottom',
           }).setLngLat([transferStation.lng, transferStation.lat]),
         );
       }
     }
+    arriveBadgeElRef.current = null;
     if (destination) {
+      const currentBoarding = propsRef.current.boardingTrain ?? null;
+      const currentUpdated = propsRef.current.lastUpdated ?? null;
+      const waitSeconds = currentBoarding
+        ? secondsRemaining(currentBoarding.waitingSeconds, currentUpdated, Date.now())
+        : 0;
+      const arriveTime = formatClockTime(Date.now() + (waitSeconds + plannedTrip.totalMinutes * 60) * 1000);
+      const arrivePin = createPin(`Arrive · ${destination.name}`, '#34d399', {
+        badge: arriveTime,
+      });
+      arriveBadgeElRef.current = arrivePin.badgeEl;
       markers.push(
-        new Marker({ element: createPin(`Arrive · ${destination.name}`, '#34d399'), anchor: 'bottom' }).setLngLat([
+        new Marker({ element: arrivePin.element, anchor: 'bottom' }).setLngLat([
           destination.lng,
           destination.lat,
         ]),
@@ -1681,8 +1892,77 @@ export function AtlantaMap(props: AtlantaMapProps) {
         });
       }
     }
-    return () => markers.forEach((marker) => marker.remove());
+    return () => {
+      arriveBadgeElRef.current = null;
+      markers.forEach((marker) => marker.remove());
+    };
   }, [ready, plannedTrip]);
+
+  // Keep the Arrive pin's clock time fresh, plus sync the Leg 1 boarding train pill & approach trail.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+
+    if (plannedTrip && arriveBadgeElRef.current) {
+      const waitSeconds = boardingTrain
+        ? secondsRemaining(boardingTrain.waitingSeconds, lastUpdated, Date.now())
+        : 0;
+      const arriveTime = formatClockTime(
+        Date.now() + (waitSeconds + plannedTrip.totalMinutes * 60) * 1000,
+      );
+      arriveBadgeElRef.current.textContent = arriveTime;
+      arriveBadgeElRef.current.style.display = '';
+    }
+
+    setSourceData(
+      map,
+      SOURCE.tripApproach,
+      tripApproachData(plannedTrip, boardingTrain, trains, trainLayerRef.current),
+    );
+
+    const train =
+      plannedTrip && boardingTrain ? trains.find((t) => t.id === boardingTrain.trainId) : undefined;
+    if (!plannedTrip || !boardingTrain || !train) {
+      boardingMarkerRef.current?.marker.remove();
+      boardingMarkerRef.current = null;
+      return;
+    }
+
+    const pose = trainLayerRef.current?.getInterpolatedTrainPosition(train.id);
+    const lng = pose?.lng ?? train.lng;
+    const lat = pose?.lat ?? train.lat;
+    const etaText = formatBoardingPillEta(boardingTrain, lastUpdated, Date.now());
+
+    if (
+      !boardingMarkerRef.current ||
+      boardingMarkerRef.current.trainId !== boardingTrain.trainId ||
+      boardingMarkerRef.current.line !== boardingTrain.line
+    ) {
+      boardingMarkerRef.current?.marker.remove();
+      const color = LINES[boardingTrain.line].color;
+      const { element, etaEl } = createBoardingPill(color, () => {
+        propsRef.current.onSelectTrain(boardingTrain.trainId);
+      });
+      const marker = new Marker({ element, anchor: 'bottom', offset: [0, -18] })
+        .setLngLat([lng, lat])
+        .addTo(map);
+      boardingMarkerRef.current = {
+        marker,
+        etaEl,
+        trainId: boardingTrain.trainId,
+        line: boardingTrain.line,
+      };
+    } else {
+      boardingMarkerRef.current.marker.setLngLat([lng, lat]);
+    }
+
+    if (etaText) {
+      boardingMarkerRef.current.etaEl.textContent = etaText;
+      boardingMarkerRef.current.marker.getElement().style.display = 'inline-flex';
+    } else {
+      boardingMarkerRef.current.marker.getElement().style.display = 'none';
+    }
+  }, [ready, plannedTrip, boardingTrain, trains, lastUpdated]);
 
   const followKind: VehicleKind = followTrainId
     ? 'train'

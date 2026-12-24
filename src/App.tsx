@@ -9,7 +9,7 @@ import { StreetcarInspector } from './components/StreetcarInspector';
 import { TopBar } from './components/TopBar';
 import { PulseDot, TrainInspector } from './components/TrainInspector';
 import { TripPlanner } from './components/TripPlanner';
-import { LINES, STATIONS_BY_ID, planMartaTrip } from './data';
+import { LINES, STATIONS_BY_ID, findNextBoardingTrain, planMartaTrip } from './data';
 import { useTransitFeed } from './hooks/useTransitFeed';
 import { AtlantaMap } from './map/AtlantaMap';
 import { getStreetcarSnapshotAt } from './map/StreetcarLayer3D';
@@ -143,6 +143,12 @@ export default function App() {
 
   const feed = useTransitFeed(showBuses, showFlights);
   const { trains, buses, flights } = feed;
+
+  const originArrivals = tripFromId ? (feed.arrivalsByStation[tripFromId] ?? NO_ARRIVALS) : NO_ARRIVALS;
+  const boardingTrain = useMemo(
+    () => findNextBoardingTrain(plannedTrip, originArrivals, trains),
+    [plannedTrip, originArrivals, trains],
+  );
 
   const selectedTrainId = selection?.kind === 'train' ? selection.id : null;
   const selectedStationId = selection?.kind === 'station' ? selection.id : null;
@@ -362,6 +368,8 @@ export default function App() {
           followStreetcarId={isFollowing ? selectedStreetcarId : null}
           selectedStationId={selectedStationId}
           plannedTrip={plannedTrip}
+          boardingTrain={boardingTrain}
+          lastUpdated={feed.lastUpdated}
           cameraPresetTarget={cameraTarget}
           cameraCommand={cameraCommand}
           onSelectTrain={handleMapSelectTrain}
@@ -395,11 +403,12 @@ export default function App() {
           fromId={tripFromId}
           toId={tripToId}
           trip={plannedTrip}
-          originArrivals={tripFromId ? (feed.arrivalsByStation[tripFromId] ?? NO_ARRIVALS) : NO_ARRIVALS}
+          boardingTrain={boardingTrain}
           buses={buses}
           lastUpdated={feed.lastUpdated}
           onChangeFrom={setTripFromId}
           onChangeTo={setTripToId}
+          onSelectTrain={focusTrain}
           onSelectBus={focusBus}
           onClear={clearTrip}
           onClose={closePlanner}

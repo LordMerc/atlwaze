@@ -113,7 +113,7 @@ export function TrainInspector({
           <div className="flex items-center gap-2">
             <LineBadge line={train.line} size="lg" />
             <span
-              className={`rounded-md px-2 py-1.5 font-sign text-xs font-bold leading-none tracking-wide ${status.className}`}
+              className={`rounded-md px-2 py-1.5 font-sign text-[13px] font-bold leading-none tracking-wide ${status.className}`}
             >
               {status.label}
             </span>
@@ -124,8 +124,8 @@ export function TrainInspector({
         <h2 className="mt-2.5 text-balance font-sign text-2xl font-bold leading-none text-white md:mt-4 md:text-3xl">
           {train.destination}
         </h2>
-        <p className="mt-1 text-[13px] text-zinc-400 md:mt-1.5 md:text-sm">
-          Train <span className="tabular-nums text-zinc-200">{train.id}</span>, {DIRECTION_LABELS[train.direction]}
+        <p className="mt-1 text-sm text-zinc-300 md:mt-1.5 md:text-[15px]">
+          Train <span className="tabular-nums text-zinc-100">{train.id}</span>, {DIRECTION_LABELS[train.direction]}
           {!train.isRealtime && <span className="text-amber-300 md:hidden"> · Simulated</span>}
         </p>
 
@@ -146,14 +146,14 @@ export function TrainInspector({
 
         <dl className={`mt-2 grid-cols-2 gap-4 md:mt-4 md:grid ${showMore ? 'grid' : 'hidden'}`}>
           <div>
-            <dt className="text-xs text-zinc-400">Estimated speed</dt>
-            <dd className="mt-1 font-sign text-xl font-bold leading-none tabular-nums text-white">
+            <dt className="text-[13px] text-zinc-300">Estimated speed</dt>
+            <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
               {Math.round(train.speedMps * MPH_PER_MPS)}{' '}
               <span className="text-sm font-semibold text-zinc-400">mph</span>
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-400">{train.carCount}-car consist</dt>
+            <dt className="text-[13px] text-zinc-300">{train.carCount}-car consist</dt>
             <dd className="mt-2 flex gap-0.5" aria-hidden>
               {Array.from({ length: train.carCount }, (_, car) => (
                 <span
@@ -205,8 +205,8 @@ function NextStop({ train, lastUpdated, onSelectStation }: NextStopProps) {
       className="group mt-2.5 flex w-full items-center gap-3 rounded-xl bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10 md:mt-5 md:p-3.5"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-xs text-zinc-400">{isBoarding ? 'Now at' : 'Next station'}</span>
-        <span className="mt-0.5 flex items-center gap-1 text-base font-semibold text-white">
+        <span className="block text-[13px] text-zinc-300">{isBoarding ? 'Now at' : 'Next station'}</span>
+        <span className="mt-0.5 flex items-center gap-1 text-[17px] font-semibold text-white">
           <span className="truncate">{train.nextStationName}</span>
           <ChevronRight
             className="size-4 shrink-0 text-zinc-500 transition-transform group-hover:translate-x-0.5"

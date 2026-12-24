@@ -96,13 +96,13 @@ export function FlightInspector({
         <h2 className="mt-2.5 break-words font-sign text-2xl font-bold leading-none tabular-nums text-white md:mt-4 md:text-3xl">
           {flight.callsign}
         </h2>
-        <p className="mt-1 text-xs text-zinc-400 md:mt-1.5">
+        <p className="mt-1 text-[13px] text-zinc-400 md:mt-1.5">
           {flight.isRealtime ? 'ICAO24' : 'ID'} <span className="font-mono">{flight.id}</span>
         </p>
 
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 md:mt-5 md:gap-y-5">
           <div>
-            <dt className="text-xs text-zinc-400">Altitude</dt>
+            <dt className="text-[13px] text-zinc-300">Altitude</dt>
             <dd className={VALUE_CLASS}>
               {isGrounded ? (
                 'Ground'
@@ -115,20 +115,20 @@ export function FlightInspector({
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-400">Ground speed</dt>
+            <dt className="text-[13px] text-zinc-300">Ground speed</dt>
             <dd className={VALUE_CLASS}>
               {Math.round(flight.speedMps * KNOTS_PER_MPS)}{' '}
               <span className={UNIT_CLASS}>kts ({Math.round(flight.speedMps * MPH_PER_MPS)} mph)</span>
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-400">Vertical rate</dt>
+            <dt className="text-[13px] text-zinc-300">Vertical rate</dt>
             <dd className={VALUE_CLASS}>
               <VerticalRate fpm={Math.round(flight.verticalRateMps * FPM_PER_MPS)} />
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-400">Heading</dt>
+            <dt className="text-[13px] text-zinc-300">Heading</dt>
             <dd className={VALUE_CLASS}>
               {DIRECTION_LABELS[COMPASS[Math.round(degrees / 90) % 4]]}{' '}
               <span className={UNIT_CLASS}>· {degrees}°</span>

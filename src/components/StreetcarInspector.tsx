@@ -76,7 +76,7 @@ export function StreetcarInspector({ streetcarId, isFollowing, onToggleFollow, o
         <h2 className="mt-2.5 font-sign text-2xl font-bold leading-none tabular-nums text-white md:mt-4 md:text-3xl">
           {streetcar.carNumber}
         </h2>
-        <p className="mt-1 text-[13px] text-zinc-400 md:mt-1.5 md:text-sm">
+        <p className="mt-1 text-sm text-zinc-300 md:mt-1.5 md:text-[15px]">
           Siemens S70 · 3-section tram
           <span className="md:hidden"> · Simulated loop</span>
         </p>
@@ -85,15 +85,15 @@ export function StreetcarInspector({ streetcarId, isFollowing, onToggleFollow, o
 
         <dl className="mt-2.5 grid grid-cols-2 gap-4 md:mt-5">
           <div>
-            <dt className="text-xs text-zinc-400">Current speed</dt>
-            <dd className="mt-1 font-sign text-xl font-bold leading-none tabular-nums text-white">
+            <dt className="text-[13px] text-zinc-300">Current speed</dt>
+            <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
               {Math.round(streetcar.speedMps * MPH_PER_MPS)}{' '}
               <span className="text-sm font-semibold text-zinc-400">mph</span>
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-400">Loop progress</dt>
-            <dd className="mt-1 font-sign text-xl font-bold leading-none tabular-nums text-white">
+            <dt className="text-[13px] text-zinc-300">Loop progress</dt>
+            <dd className="mt-1 font-sign text-2xl font-bold leading-none tabular-nums text-white">
               {loopPercent}
               <span className="text-sm font-semibold text-zinc-400">%</span>
             </dd>
@@ -107,7 +107,7 @@ export function StreetcarInspector({ streetcarId, isFollowing, onToggleFollow, o
             style={{ width: `${Math.min(1, Math.max(0, streetcar.loopProgress)) * 100}%` }}
           />
         </div>
-        <p className="mt-2 text-xs text-zinc-400">2.7-mile Downtown / Sweet Auburn loop</p>
+        <p className="mt-2 text-[13px] text-zinc-400">2.7-mile Downtown / Sweet Auburn loop</p>
       </div>
     </MobileSheet>
   );
@@ -124,8 +124,8 @@ function StopCard({ streetcar }: { streetcar: StreetcarInfo }) {
         <MapPin className="size-4.5" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-zinc-400">{label}</p>
-        <p className="mt-0.5 text-pretty break-words text-base font-semibold leading-snug text-white">{stopName}</p>
+        <p className="text-[13px] text-zinc-300">{label}</p>
+        <p className="mt-0.5 text-pretty break-words text-[17px] font-semibold leading-snug text-white">{stopName}</p>
       </div>
       <span
         className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 font-sign text-sm font-bold leading-none tabular-nums ${
