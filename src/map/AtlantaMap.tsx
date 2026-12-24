@@ -985,6 +985,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
   const trainLayerRef = useRef<TrainLayer3D | null>(null);
   const busLayerRef = useRef<BusLayer3D | null>(null);
   const chaseRef = useRef<ChaseState>({ target: null, elapsed: 0, missing: 0, ...CHASE.train });
+  const zoomGoalRef = useRef<{ target: number; until: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -1026,6 +1027,9 @@ export function AtlantaMap(props: AtlantaMapProps) {
       return;
     }
     mapRef.current = map;
+    // Consistent, predictable zoom speed across mouse wheels and trackpads.
+    map.scrollZoom.setWheelZoomRate(1 / 360);
+    map.scrollZoom.setZoomRate(1 / 90);
     map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
     // MapLibre expands the compact attribution pill on load; keep it collapsed into the "i" icon.
     const collapseAttribution = () => {
@@ -1688,9 +1692,19 @@ export function AtlantaMap(props: AtlantaMapProps) {
       // While chasing, the buttons adjust the chase view instead of fighting it.
       case 'zoomIn':
       case 'zoomOut': {
-        const step = cameraCommand.type === 'zoomIn' ? 1 : -1;
-        if (chase.target) chase.zoom = clamp(chase.zoom + step * 0.8, 11, 18);
-        else map.easeTo({ zoom: map.getZoom() + step, duration: 350 });
+        const step = cameraCommand.type === 'zoomIn' ? 0.9 : -0.9;
+        if (chase.target) {
+          chase.zoom = clamp(chase.zoom + step * 0.85, 11, 18);
+        } else {
+          const now = performance.now();
+          const base =
+            zoomGoalRef.current && now < zoomGoalRef.current.until
+              ? zoomGoalRef.current.target
+              : map.getZoom();
+          const nextZoom = clamp(base + step, 8.5, 18.5);
+          zoomGoalRef.current = { target: nextZoom, until: now + 380 };
+          map.easeTo({ zoom: nextZoom, duration: 300 });
+        }
         break;
       }
       case 'togglePitch':

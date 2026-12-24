@@ -228,11 +228,23 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     canvas.style.cursor = '';
   };
 
+  // Immediately yield residual WASD/right-drag inertia when the user scrolls the mouse wheel,
+  // so cameraRig.jumpTo() never cancels MapLibre's active wheel-zoom animation.
+  const onWheel = () => {
+    vxForward = 0;
+    vxRight = 0;
+    vBearing = 0;
+    vPitch = 0;
+    pendingBearingDelta = 0;
+    pendingPitchDelta = 0;
+  };
+
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);
   canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('mousedown', onMouseDown);
+  canvas.addEventListener('wheel', onWheel, { passive: true });
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
 
@@ -243,6 +255,7 @@ export function attachCameraRig(map: MapLibreMap, options: CameraRigOptions = {}
     window.removeEventListener('blur', onWindowBlur);
     canvas.removeEventListener('contextmenu', onContextMenu);
     canvas.removeEventListener('mousedown', onMouseDown);
+    canvas.removeEventListener('wheel', onWheel);
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('mouseup', onMouseUp);
     canvas.style.cursor = '';
