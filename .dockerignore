@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-server
+.git
+*.log
+*.local
+
+# Secrets are passed in at runtime and must never end up in an image layer.
+.env
+.env.*
+.dev.vars

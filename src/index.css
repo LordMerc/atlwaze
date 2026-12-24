@@ -1,0 +1,139 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
+@import "tailwindcss";
+
+/* Barlow is drawn from highway and transit signage. */
+@theme {
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-sign: 'Barlow Semi Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif;
+
+  --animate-panel-right: panel-right 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-panel-left: panel-left 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-panel-up: panel-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-drop: drop 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes panel-right {
+    from {
+      opacity: 0;
+      transform: translateX(20px);
+    }
+  }
+  @keyframes panel-left {
+    from {
+      opacity: 0;
+      transform: translateX(-20px);
+    }
+  }
+  @keyframes panel-up {
+    from {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+  }
+  @keyframes drop {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+}
+
+/* The one HUD surface. The inset highlight reads as a lit top edge. */
+@utility glass {
+  @apply border border-white/10 bg-zinc-950/80 backdrop-blur-xl;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 25px 50px -12px rgb(0 0 0 / 0.6);
+}
+
+/* Menus nested inside glass. A nested backdrop-filter cannot see the map, so these are opaque. */
+@utility glass-menu {
+  @apply border border-white/10 bg-zinc-950;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 24px 48px -8px rgb(0 0 0 / 0.75);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-amber-300);
+    outline-offset: 2px;
+  }
+}
+
+/* MapLibre chrome. Unlayered so it wins over the library stylesheet. */
+.maplibregl-map,
+.maplibregl-canvas {
+  font-family: var(--font-sans);
+  touch-action: none;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: transparent;
+  color: rgb(161 161 170 / 0.75);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib a:hover {
+  color: var(--color-zinc-100);
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  border: 1px solid rgb(255 255 255 / 0.1);
+  background: rgb(9 9 11 / 0.8);
+}
+
+.maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+  opacity: 0.6;
+}
+
+/* Lift the attribution above the filter dock wherever the two would overlap. */
+@media (width < 84rem) {
+  .maplibregl-ctrl-bottom-left,
+  .maplibregl-ctrl-bottom-right {
+    bottom: 68px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

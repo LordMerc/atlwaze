@@ -1,0 +1,26 @@
+# Start or update:  docker compose up -d --build
+# Then open http://<host>:3001, or point Cloudflare Tunnel, Nginx or Traefik at that port.
+#
+# Cloudflare does not cache /api/* on its own. To serve the feeds from its edge, add a Cache Rule:
+#   URI Path is in {"/api/trains" "/api/buses" "/api/flights"} -> Eligible for cache,
+#   Edge TTL "Use cache-control header if present".
+services:
+  atlwaze:
+    build: .
+    container_name: atlwaze
+    restart: unless-stopped
+    # Forwards stop signals to Node, so `docker compose down` is immediate.
+    init: true
+    ports:
+      # Host port. Set PORT in .env to change it; the container always listens on 3001.
+      - "${PORT:-3001}:3001"
+    # Optional local .env file (works with both local compose and Dockhand Git stacks).
+    # Set MARTA_API_KEY in Dockhand's Environment Variables or in .env for live rail trains.
+    # Without a key, rail trains run in realistic simulated mode while MARTA buses remain live.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      MARTA_API_KEY: ${MARTA_API_KEY:-}

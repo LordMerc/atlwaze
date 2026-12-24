@@ -1,0 +1,112 @@
+import 'dotenv/config';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { STATIONS_BY_ID } from '../src/data/index';
+import type { ServiceStatusResponse } from '../src/shared/types';
+import { getBuses } from './martaBus';
+import { getFlights } from './flights';
+import { getTrains, hasMartaApiKey } from './martaRail';
+
+const PORT = Number(process.env.PORT) || 3001;
+
+// Resolves to the project's dist/ from both server/index.ts and the bundled dist-server/index.mjs.
+const DIST_DIR = fileURLToPath(new URL('../dist', import.meta.url));
+const HAS_WEB_BUILD = existsSync(path.join(DIST_DIR, 'index.html'));
+
+/** Lets a CDN such as Cloudflare answer most feed requests from its edge. */
+const FEED_CACHE_CONTROL = 'public, max-age=5, s-maxage=10, stale-while-revalidate=15';
+
+function sendFeed(res: Response, body: unknown): void {
+  res.set('Cache-Control', FEED_CACHE_CONTROL).json(body);
+}
+
+const app = express();
+app.use(cors());
+// The default for /api. Only successful feed responses opt in to caching, so errors never stick at the edge.
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, timestamp: new Date().toISOString() });
+});
+
+app.get('/api/trains', async (_req, res) => {
+  sendFeed(res, await getTrains());
+});
+
+app.get('/api/buses', async (_req, res) => {
+  sendFeed(res, await getBuses());
+});
+
+app.get('/api/flights', async (_req, res) => {
+  sendFeed(res, await getFlights());
+});
+
+app.get('/api/stations/:id/arrivals', async (req, res) => {
+  const stationId = req.params.id.toUpperCase();
+  if (!Object.hasOwn(STATIONS_BY_ID, stationId)) {
+    res.status(404).json({ error: `Unknown station: ${req.params.id}` });
+    return;
+  }
+  const { source, updatedAt, arrivalsByStation } = await getTrains();
+  sendFeed(res, { stationId, source, updatedAt, arrivals: arrivalsByStation[stationId] ?? [] });
+});
+
+app.get('/api/status', async (_req, res) => {
+  const [rail, bus] = await Promise.all([getTrains(), getBuses()]);
+  const status: ServiceStatusResponse = {
+    railSource: rail.source,
+    busSource: bus.source,
+    hasApiKey: hasMartaApiKey(),
+    activeTrains: rail.trains.length,
+    activeBuses: bus.buses.length,
+    updatedAt: new Date().toISOString(),
+  };
+  res.json(status);
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+if (HAS_WEB_BUILD) {
+  app.use(
+    express.static(DIST_DIR, {
+      maxAge: '1d',
+      immutable: false,
+      setHeaders: (res, filePath) => {
+        // index.html names the hashed bundles, so a stale copy would break the app after a redeploy.
+        if (path.basename(filePath) === 'index.html') res.set('Cache-Control', 'no-cache');
+      },
+    }),
+  );
+  // SPA fallback. A missing bundle stays a 404 instead of coming back as HTML.
+  app.get(/^(?!\/assets\/)/, (_req, res) => {
+    res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: DIST_DIR });
+  });
+}
+
+// Express identifies error handlers by their four parameters.
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('[api]', error);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+app.listen(PORT, (error?: Error) => {
+  if (error) {
+    console.error(`ATLWAZE API could not start on port ${PORT}: ${error.message}`);
+    process.exit(1);
+  }
+  console.log(`ATLWAZE ${HAS_WEB_BUILD ? 'app and API' : 'API'} listening on http://localhost:${PORT}`);
+  console.log(
+    hasMartaApiKey()
+      ? '  Rail: live (MARTA_API_KEY is set)'
+      : '  Rail: simulated (set MARTA_API_KEY in .env for live trains)',
+  );
+  console.log('  Bus:  live GTFS-Realtime (no key needed)');
+});
