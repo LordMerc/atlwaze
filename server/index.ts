@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
@@ -75,19 +75,24 @@ app.use('/api', (_req, res) => {
 });
 
 if (HAS_WEB_BUILD) {
+  const indexHtml = readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
   app.use(
     express.static(DIST_DIR, {
+      index: false,
       maxAge: '1d',
       immutable: false,
-      setHeaders: (res, filePath) => {
-        // index.html names the hashed bundles, so a stale copy would break the app after a redeploy.
-        if (path.basename(filePath) === 'index.html') res.set('Cache-Control', 'no-cache');
-      },
     }),
   );
-  // SPA fallback. A missing bundle stays a 404 instead of coming back as HTML.
-  app.get(/^(?!\/assets\/)/, (_req, res) => {
-    res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: DIST_DIR });
+  // SPA fallback with dynamic absolute OpenGraph/Discord image URLs (works behind Cloudflare Tunnel).
+  app.get(/^(?!\/assets\/)/, (req, res) => {
+    const rawProto = req.headers['x-forwarded-proto'];
+    const proto = (Array.isArray(rawProto) ? rawProto[0] : rawProto)?.split(',')[0]?.trim() || req.protocol;
+    const rawHost = req.headers['x-forwarded-host'] ?? req.get('host');
+    const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost)?.split(',')[0]?.trim();
+    const html = host
+      ? indexHtml.replaceAll('content="/og-card.png"', `content="${proto}://${host}/og-card.png"`)
+      : indexHtml;
+    res.set('Cache-Control', 'no-cache').type('html').send(html);
   });
 }
 
