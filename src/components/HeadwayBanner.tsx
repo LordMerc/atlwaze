@@ -1,5 +1,6 @@
 import { Activity, ChevronRight, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { LINES, RAIL_LINES } from '../data';
 import { analyzeHeadways, type HeadwayAlert, type LineHealth } from '../shared/headways';
 import type { TrainVehicle } from '../shared/types';
@@ -17,6 +18,11 @@ export interface HeadwayBannerProps {
   suppressed?: boolean;
   /** Smoothly slides down below the ATLWAZE status popover when hovered/opened. */
   shiftDown?: boolean;
+  /**
+   * Where the panel is drawn. It cannot sit beside its pill: the chip row fades out at its right
+   * edge on phones, and that mask hides everything outside the row, the panel included.
+   */
+  panelHost: HTMLElement | null;
   onFocusTrain: (trainId: string) => void;
 }
 
@@ -25,6 +31,7 @@ export function HeadwayBanner({
   trains,
   suppressed = false,
   shiftDown = false,
+  panelHost,
   onFocusTrain,
 }: HeadwayBannerProps) {
   const health = useMemo(() => analyzeHeadways(trains), [trains]);
@@ -68,50 +75,54 @@ export function HeadwayBanner({
         )}
       </button>
 
-      {isOpen && !suppressed && (
-        <aside
-          aria-label="Headway health"
-          className={`glass animate-drop fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
-            shiftDown ? 'translate-y-[216px]' : 'translate-y-0'
-          }`}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="font-sign text-xl font-bold leading-none text-white">Headways</h2>
-              <p className="mt-1 text-[13px] text-zinc-300">
-                Avg. time between trains, live from positions
-              </p>
+      {isOpen &&
+        !suppressed &&
+        panelHost &&
+        createPortal(
+          <aside
+            aria-label="Headway health"
+            className={`glass animate-drop pointer-events-auto fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
+              shiftDown ? 'translate-y-[216px]' : 'translate-y-0'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="font-sign text-xl font-bold leading-none text-white">Headways</h2>
+                <p className="mt-1 text-[13px] text-zinc-300">
+                  Avg. time between trains, live from positions
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Hide headways"
+                onClick={() => setIsOpen(false)}
+                className="-mr-1 -mt-1 grid size-8 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white active:bg-white/15 pointer-coarse:size-10"
+              >
+                <X className="size-4" aria-hidden />
+              </button>
             </div>
-            <button
-              type="button"
-              aria-label="Hide headways"
-              onClick={() => setIsOpen(false)}
-              className="-mr-1 -mt-1 grid size-8 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-white/10 hover:text-white active:bg-white/15 pointer-coarse:size-10"
-            >
-              <X className="size-4" aria-hidden />
-            </button>
-          </div>
 
-          <ul className="mt-3 space-y-0.5">
-            {RAIL_LINES.map((line) => (
-              <LineHealthRow key={line} health={health.byLine[line]} />
-            ))}
-          </ul>
+            <ul className="mt-3 space-y-0.5">
+              {RAIL_LINES.map((line) => (
+                <LineHealthRow key={line} health={health.byLine[line]} />
+              ))}
+            </ul>
 
-          {health.alerts.length > 0 && (
-            <div className="mt-3 border-t border-white/10 pt-3">
-              <h3 className="font-sign text-lg font-bold leading-none text-white">Alerts</h3>
-              <ul className="-mx-2 mt-2">
-                {health.alerts.map((alert) => (
-                  <li key={alert.id}>
-                    <AlertRow alert={alert} onSelect={() => focusAlert(alert)} />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </aside>
-      )}
+            {health.alerts.length > 0 && (
+              <div className="mt-3 border-t border-white/10 pt-3">
+                <h3 className="font-sign text-lg font-bold leading-none text-white">Alerts</h3>
+                <ul className="-mx-2 mt-2">
+                  {health.alerts.map((alert) => (
+                    <li key={alert.id}>
+                      <AlertRow alert={alert} onSelect={() => focusAlert(alert)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </aside>,
+          panelHost,
+        )}
     </div>
   );
 }
