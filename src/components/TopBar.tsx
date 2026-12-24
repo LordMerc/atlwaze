@@ -470,6 +470,7 @@ export function TopBar({
 }: TopBarProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [brandOpen, setBrandOpen] = useState(false);
+  const [headwayPanelHost, setHeadwayPanelHost] = useState<HTMLDivElement | null>(null);
 
   // "/" jumps to search from anywhere on the map.
   useEffect(() => {
@@ -535,6 +536,7 @@ export function TopBar({
           trains={feed.trains}
           suppressed={isPlannerOpen}
           shiftDown={brandOpen}
+          panelHost={headwayPanelHost}
           onFocusTrain={onFocusTrain}
         />
         <ul className="flex gap-1.5">
@@ -551,6 +553,11 @@ export function TopBar({
           ))}
         </ul>
       </nav>
+      {/* The headways panel is drawn here, outside the chip row and its fade. Hidden with the row. */}
+      <div
+        ref={setHeadwayPanelHost}
+        className={isPanelOpen || isPlannerOpen ? 'hidden md:contents' : 'contents'}
+      />
     </header>
   );
 }
