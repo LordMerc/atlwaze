@@ -1,5 +1,5 @@
 import { Activity, ChevronRight, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LINES, RAIL_LINES } from '../data';
 import { analyzeHeadways, type HeadwayAlert, type LineHealth } from '../shared/headways';
@@ -39,6 +39,9 @@ export function HeadwayBanner({
     typeof window !== 'undefined' ? window.innerWidth >= 768 : false,
   );
 
+  const panelId = useId();
+  const isShown = isOpen && !suppressed && panelHost !== null;
+
   const focusAlert = (alert: HeadwayAlert) => {
     if (window.innerWidth < 768) setIsOpen(false);
     onFocusTrain(alert.trainIds[0]);
@@ -48,7 +51,9 @@ export function HeadwayBanner({
     <div className="pointer-events-auto shrink-0">
       <button
         type="button"
-        aria-expanded={isOpen && !suppressed}
+        aria-expanded={isShown}
+        // The panel is drawn elsewhere in the page, so the pill has to point at it.
+        aria-controls={isShown ? panelId : undefined}
         onClick={() => setIsOpen((open) => !open)}
         className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/80 px-3.5 text-sm font-semibold tabular-nums backdrop-blur-xl transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
           health.totalAlerts > 0
@@ -75,13 +80,13 @@ export function HeadwayBanner({
         )}
       </button>
 
-      {isOpen &&
-        !suppressed &&
-        panelHost &&
+      {isShown &&
         createPortal(
+          // On phones the panel stops short of the camera buttons in the bottom right corner.
           <aside
+            id={panelId}
             aria-label="Headway health"
-            className={`glass animate-drop pointer-events-auto fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:w-[340px] ${
+            className={`glass animate-drop pointer-events-auto fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-21.25rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:max-h-[calc(100dvh-14rem)] sm:w-[340px] ${
               shiftDown ? 'translate-y-[216px]' : 'translate-y-0'
             }`}
           >

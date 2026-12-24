@@ -746,11 +746,14 @@ interface LocationNoticeProps {
   onDismiss: () => void;
 }
 
-/** Sits where the "Following" pill does, or just under it. */
+/**
+ * Sits where the "Following" pill does, or just under it. Raised over the top bar's panels: the
+ * headways panel opens in the same place, and an alert must not end up behind it.
+ */
 function LocationNotice({ text, detail, isBelowFollowPill, isPlannerOpen, onDismiss }: LocationNoticeProps) {
   return (
     <div
-      className={`pointer-events-none fixed inset-x-3 z-20 flex justify-center md:right-[392px] min-[90rem]:left-[592px] ${
+      className={`pointer-events-none fixed inset-x-3 z-50 flex justify-center md:right-[392px] min-[90rem]:left-[592px] ${
         isBelowFollowPill
           ? 'top-[128px] md:top-[172px] min-[90rem]:top-[72px]'
           : // Below the preset chips, which sit right under the top bar.
