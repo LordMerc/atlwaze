@@ -5,6 +5,7 @@ import { secondsRemaining, useNow } from '../hooks/useTransitFeed';
 import type { BusVehicle, PlannedTrip, StationInfo, TripLeg } from '../shared/types';
 import { LineBadge } from './LineFilterBar';
 import { MobileSheet } from './MobileSheet';
+import { ShareButton } from './ShareButton';
 import { StationCombobox } from './TopBar';
 import { PanelCloseButton } from './TrainInspector';
 
@@ -90,13 +91,22 @@ export function TripPlanner({
             </h2>
             {/* Takes the footer's place on phones, where the footer would crowd out the first leg. */}
             {trip && (
-              <button
-                type="button"
-                onClick={onClear}
-                className="relative -my-2 h-10 rounded-lg px-2 text-sm font-semibold text-zinc-300 active:bg-white/10 md:hidden"
-              >
-                Clear Route
-              </button>
+              <div className="-my-2 flex md:hidden">
+                <ShareButton
+                  target={{ kind: 'trip', fromId: trip.fromStationId, toId: trip.toStationId }}
+                  title={`${stationName(trip.fromStationId)} to ${stationName(trip.toStationId)} on MARTA`}
+                  label="Share"
+                  description="Share this route"
+                  className="relative flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-semibold text-zinc-300 active:bg-white/10"
+                />
+                <button
+                  type="button"
+                  onClick={onClear}
+                  className="relative h-10 rounded-lg px-2 text-sm font-semibold text-zinc-300 active:bg-white/10"
+                >
+                  Clear
+                </button>
+              </div>
             )}
             <PanelCloseButton label="Close trip planner" onClose={onClose} />
           </div>
@@ -120,11 +130,18 @@ export function TripPlanner({
       }
       footer={
         trip && (
-          <div className="hidden border-t border-white/10 p-3 md:block">
+          <div className="hidden gap-2 border-t border-white/10 p-3 md:flex">
+            <ShareButton
+              target={{ kind: 'trip', fromId: trip.fromStationId, toId: trip.toStationId }}
+              title={`${stationName(trip.fromStationId)} to ${stationName(trip.toStationId)} on MARTA`}
+              label="Share Route"
+              description="Share this route"
+              className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-white/10 text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/15"
+            />
             <button
               type="button"
               onClick={onClear}
-              className="h-10 w-full rounded-xl bg-white/10 text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/15"
+              className="h-10 flex-1 rounded-xl bg-white/10 text-sm font-semibold text-zinc-100 transition-colors hover:bg-white/15"
             >
               Clear Route
             </button>

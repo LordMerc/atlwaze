@@ -14,6 +14,7 @@ import { LINES, STATIONS_BY_ID, findNextBoardingTrain, planMartaTrip } from './d
 import { useTransitFeed } from './hooks/useTransitFeed';
 import { AtlantaMap } from './map/AtlantaMap';
 import { getStreetcarSnapshotAt } from './map/StreetcarLayer3D';
+import { clearShareLink, parseShareLink } from './shareLink';
 import type {
   CameraPreset,
   MapThemeId,
@@ -71,10 +72,13 @@ function historyLayerDepth(): number {
   return typeof depth === 'number' ? depth : 0;
 }
 
+/** What the page was opened on, when it was opened from a shared link. */
+const SHARED = parseShareLink(window.location.search);
+
 export default function App() {
   const [visibleLines, setVisibleLines] = useState(ALL_LINES_VISIBLE);
   const [showBuses, setShowBuses] = useState(true);
-  const [showFlights, setShowFlights] = useState(false);
+  const [showFlights, setShowFlights] = useState(SHARED?.kind === 'flight');
   const [show3DBuildings, setShow3DBuildings] = useState(true);
   const [theme, setTheme] = useState<MapThemeId>('midnight');
 
@@ -96,12 +100,18 @@ export default function App() {
     };
   }, []);
 
-  const [selection, setSelection] = useState<Selection>(null);
+  const [selection, setSelection] = useState<Selection>(SHARED && SHARED.kind !== 'trip' ? SHARED : null);
   const [isFollowing, setIsFollowing] = useState(false);
+  /** Opened from a link to a vehicle that no feed has reported yet. Following starts once one does. */
+  const [isFollowPending, setIsFollowPending] = useState(SHARED !== null && SHARED.kind !== 'trip');
+  const stopFollow = useCallback(() => {
+    setIsFollowing(false);
+    setIsFollowPending(false);
+  }, []);
 
-  const [isPlannerOpen, setIsPlannerOpen] = useState(false);
-  const [tripFromId, setTripFromId] = useState<string | null>(null);
-  const [tripToId, setTripToId] = useState<string | null>(null);
+  const [isPlannerOpen, setIsPlannerOpen] = useState(SHARED?.kind === 'trip');
+  const [tripFromId, setTripFromId] = useState(SHARED?.kind === 'trip' ? SHARED.fromId : null);
+  const [tripToId, setTripToId] = useState(SHARED?.kind === 'trip' ? SHARED.toId : null);
   // Memoized because the map refits its camera whenever this object changes.
   const plannedTrip = useMemo(
     () => (tripFromId && tripToId && tripFromId !== tripToId ? planMartaTrip(tripFromId, tripToId) : null),
@@ -137,7 +147,7 @@ export default function App() {
   }, [locationNotice]);
 
   const flyToUser = useCallback((lng: number, lat: number) => {
-    setIsFollowing(false);
+    stopFollow();
     setCameraTarget({
       id: `user-${Date.now()}`,
       label: 'Your location',
@@ -147,7 +157,7 @@ export default function App() {
       pitch: 48,
       bearing: 0,
     });
-  }, []);
+  }, [stopFollow]);
 
   const stopGeoWatch = useCallback(() => {
     if (geoWatchRef.current === null) return;
@@ -262,6 +272,17 @@ export default function App() {
     selectedFlightId !== null ||
     selectedStreetcarId !== null;
 
+  const isSelectedVehicleFound =
+    selectedTrain !== null ||
+    selectedBus !== null ||
+    selectedFlight !== null ||
+    (selectedStreetcarId !== null && getStreetcarSnapshotAt(selectedStreetcarId) !== null);
+  useEffect(() => {
+    if (!isFollowPending || !isSelectedVehicleFound) return;
+    setIsFollowPending(false);
+    setIsFollowing(true);
+  }, [isFollowPending, isSelectedVehicleFound]);
+
   let followLabel: string | null = null;
   if (isFollowing && selectedTrain) {
     followLabel = `Train #${selectedTrain.id} · ${LINES[selectedTrain.line].name} → ${selectedTrain.destination}`;
@@ -284,9 +305,9 @@ export default function App() {
 
   const select = useCallback((next: Selection) => {
     setSelection(next);
-    setIsFollowing(false);
+    stopFollow();
     if (next && isCompactViewport()) setIsPlannerOpen(false);
-  }, []);
+  }, [stopFollow]);
 
   // The map reports a click on empty space as null. That must not close another kind of panel.
   const handleMapSelectTrain = useCallback(
@@ -384,16 +405,14 @@ export default function App() {
     [select, buses],
   );
 
-  const stopFollow = useCallback(() => setIsFollowing(false), []);
-
   const pickPreset = (preset: CameraPreset) => {
-    setIsFollowing(false);
+    stopFollow();
     // A new object each time, so picking the same view twice flies there twice.
     setCameraTarget({ ...preset });
   };
 
   const sendCameraCommand = (type: CameraCommandType) => {
-    if (type === 'reset') setIsFollowing(false);
+    if (type === 'reset') stopFollow();
     setCameraCommand((previous) => ({ type, nonce: (previous?.nonce ?? 0) + 1 }));
   };
 
@@ -436,17 +455,17 @@ export default function App() {
     (howMany: number) => {
       let left = howMany;
       if (left > 0 && isChaseShown) {
-        setIsFollowing(false);
+        stopFollow();
         left -= 1;
       }
       if (left > 0 && selection) {
         setSelection(null);
-        setIsFollowing(false);
+        stopFollow();
         left -= 1;
       }
       if (left > 0 && isPlannerOpen) closePlanner();
     },
-    [isChaseShown, selection, isPlannerOpen, closePlanner],
+    [isChaseShown, selection, isPlannerOpen, closePlanner, stopFollow],
   );
 
   useEffect(() => {
@@ -456,6 +475,18 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [peelLayers]);
+
+  // The shared link stays in the address bar while what it names is open, so a reload (or a phone
+  // that dropped the tab) comes back to it. After that it would only name the wrong thing.
+  const isShowingShared =
+    SHARED?.kind === 'trip'
+      ? tripFromId === SHARED.fromId && tripToId === SHARED.toId
+      : SHARED !== null && selection?.kind === SHARED.kind && selection.id === SHARED.id;
+  const isLinkSpentRef = useRef(false);
+  useEffect(() => {
+    if (!isShowingShared) isLinkSpentRef.current = true;
+    if (isLinkSpentRef.current) clearShareLink();
+  }, [isShowingShared]);
 
   // Each open layer has a history entry of its own, pushed while the tap that opened it is still
   // fresh. Going back then only walks through entries. It never pushes one from the popstate
@@ -492,6 +523,8 @@ export default function App() {
 
   useEffect(() => {
     const handlePopState = () => {
+      // Entries further down still carry the link the page was opened with.
+      if (isLinkSpentRef.current) clearShareLink();
       if (isRewindingRef.current) {
         isRewindingRef.current = false;
         window.clearTimeout(rewindTimerRef.current);
@@ -620,6 +653,7 @@ export default function App() {
           key={selectedTrainId}
           trainId={selectedTrainId}
           train={selectedTrain}
+          feedReach={feed.railReach}
           lastUpdated={feed.lastUpdated}
           isFollowing={isFollowing}
           onToggleFollow={() => setIsFollowing((following) => !following)}
@@ -633,6 +667,7 @@ export default function App() {
           key={selectedBusId}
           busId={selectedBusId}
           bus={selectedBus}
+          feedReach={feed.busReach}
           isFollowing={isFollowing}
           onToggleFollow={() => setIsFollowing((following) => !following)}
           onClose={() => select(null)}
@@ -644,6 +679,7 @@ export default function App() {
           key={selectedFlightId}
           flightId={selectedFlightId}
           flight={selectedFlight}
+          feedReach={feed.flightReach}
           isFollowing={isFollowing}
           onToggleFollow={() => setIsFollowing((following) => !following)}
           onClose={() => select(null)}

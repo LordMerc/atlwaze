@@ -51,7 +51,17 @@ export function StreetcarInspector({ streetcarId, isFollowing, onToggleFollow, o
     <MobileSheet
       label={`Atlanta Streetcar ${streetcar.carNumber}`}
       onClose={onClose}
-      footer={<FollowButton subject="Streetcar" isFollowing={isFollowing} onToggle={onToggleFollow} />}
+      footer={
+        <FollowButton
+          subject="Streetcar"
+          isFollowing={isFollowing}
+          onToggle={onToggleFollow}
+          share={{
+            target: { kind: 'streetcar', id: streetcarId },
+            title: `Atlanta Streetcar · ${streetcar.carNumber}`,
+          }}
+        />
+      }
     >
       <div className="px-4 pb-3 pt-1 md:p-5">
         <div className="flex items-start justify-between gap-3">
