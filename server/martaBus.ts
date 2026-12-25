@@ -1,4 +1,5 @@
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
+import { isInBox, METRO_BOUNDS } from '../src/shared/metro';
 import type { BusNextStop, BusVehicle, BusesApiResponse } from '../src/shared/types';
 import { ensureBusStopsLoaded, getStopById, getTripStopIds, snapBusToRoad, type BusStop } from './busStops';
 import { getSimulatedBuses } from './simulator';
@@ -15,7 +16,6 @@ const ARRIVAL_GRACE_S = 30;
 /** How far off a prediction may be before it is dropped: a fixed allowance plus highway speed. */
 const MAX_STOP_ERROR_M = 2_000;
 const MAX_BUS_SPEED_MPS = 30;
-const BOUNDS = { minLat: 33.4, maxLat: 34.2, minLng: -84.8, maxLng: -84.0 };
 
 /**
  * The feed uses internal route ids; riders know the short name on the bus.
@@ -189,12 +189,7 @@ async function fetchLiveBuses(): Promise<BusVehicle[]> {
     const { position, vehicle, trip, timestamp } = entity.vehicle ?? {};
     if (!position) continue;
     const { latitude, longitude } = position;
-    const inAtlanta =
-      latitude >= BOUNDS.minLat &&
-      latitude <= BOUNDS.maxLat &&
-      longitude >= BOUNDS.minLng &&
-      longitude <= BOUNDS.maxLng;
-    if (!inAtlanta) continue;
+    if (!isInBox(METRO_BOUNDS, longitude, latitude)) continue;
 
     const reportedAt = Number(timestamp ?? 0) || feedTime;
     if (feedTime - reportedAt > STALE_AFTER_S) continue;

@@ -28,6 +28,7 @@ import {
   offsetLngLat,
   type LngLatTuple,
 } from './trackMath';
+import { isNearScreen, type FramePacer } from './framePacer';
 
 export const BUS_LAYER_ID = 'atl-buses-3d';
 
@@ -41,6 +42,9 @@ export interface BusLayer3DOptions {
   /** Runs after buses have moved, but only on frames where something is animating. */
   onFrame?: (dtSeconds: number) => void;
 }
+
+/** Half a bus at the closest zoom, plus its glow and selection halo. */
+const OFFSCREEN_MARGIN_PX = 300;
 
 /** On-screen bus size. A real 40-foot bus is under a pixel at city zoom, so it is exaggerated. */
 const BUS_LENGTH_PX: ZoomStops = [
@@ -486,8 +490,13 @@ export class BusLayer3D implements CustomLayerInterface {
   private readonly rotation = new THREE.Quaternion();
   private readonly scale = new THREE.Vector3();
   private readonly color = new THREE.Color();
+  /** Something was in view on the last step. If it then jumps away, its old spot is still redrawn. */
+  private wasOnScreen = false;
 
-  constructor(private readonly options: BusLayer3DOptions = {}) {}
+  constructor(
+    private readonly pacer: FramePacer,
+    private readonly options: BusLayer3DOptions = {},
+  ) {}
 
   // --- Data ---------------------------------------------------------------------------------
 
@@ -627,6 +636,16 @@ export class BusLayer3D implements CustomLayerInterface {
     return busScaleAt(map.getZoom(), map.getCenter().lat);
   }
 
+  /** Checked live, because the camera can reach a parked bus while the loop sleeps. */
+  hasBusOnScreen(): boolean {
+    const { map } = this;
+    if (!map) return false;
+    for (const state of this.states.values()) {
+      if (state.presence > 0 && this.isOnScreen(map, state)) return true;
+    }
+    return false;
+  }
+
   private hasVisibleBuses(): boolean {
     for (const state of this.states.values()) if (state.presence > 0) return true;
     return false;
@@ -643,19 +662,28 @@ export class BusLayer3D implements CustomLayerInterface {
   private readonly tick = (timestamp: number): void => {
     this.frameHandle = 0;
     if (!this.map) return;
+    // Not this frame: keep waiting, and let the next step cover the whole time since the last one.
+    if (!this.pacer.isDue(timestamp)) {
+      this.frameHandle = requestAnimationFrame(this.tick);
+      return;
+    }
     const dt = this.lastFrame ? Math.max(0, (timestamp - this.lastFrame) / 1000) : 0;
     this.lastFrame = timestamp;
 
     const now = performance.now() / 1000;
+    const { map } = this;
     let animating = false;
+    let anyOnScreen = false;
     for (const state of this.states.values()) {
       const shown = !state.leaving && this.showBuses;
+      const wasDrawn = state.presence > 0;
       // An unseen bus, or one returning from a background tab, has no motion to preserve.
       if (dt > 2 || state.presence === 0) settleBus(state);
       else if (advanceBus(state, now, dt)) animating = true;
 
       state.presence = clamp(state.presence + (shown ? dt : -dt) / FADE_S, 0, 1);
       if (state.presence !== (shown ? 1 : 0)) animating = true;
+      anyOnScreen ||= (wasDrawn || state.presence > 0) && this.isOnScreen(map, state);
       // The selection halo never stops pulsing.
       if (shown && state.id === this.selectedBusId) animating = true;
       if (state.leaving && state.presence === 0) this.states.delete(state.id);
@@ -663,9 +691,15 @@ export class BusLayer3D implements CustomLayerInterface {
 
     // Everything is parked or hidden: sleep until `updateData` brings something new.
     if (animating) this.frameHandle = requestAnimationFrame(this.tick);
-    this.map.triggerRepaint();
+    if (anyOnScreen || this.wasOnScreen) this.pacer.repaint();
+    this.wasOnScreen = anyOnScreen;
     this.options.onFrame?.(dt);
   };
+
+  private isOnScreen(map: MapLibreMap, { lng, lat }: BusState): boolean {
+    const spot = MercatorCoordinate.fromLngLat([lng, lat]);
+    return isNearScreen(map, this.viewProjection, spot, OFFSCREEN_MARGIN_PX);
+  }
 
   // --- CustomLayerInterface -----------------------------------------------------------------
 

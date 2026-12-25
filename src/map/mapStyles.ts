@@ -5,6 +5,7 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import type { LineDefinition, TransitLineId } from '../shared/types';
+import { BASEMAP_BOUNDS } from '../shared/metro';
 import { clamp, lerp } from './trackMath';
 
 export const DARK_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
@@ -82,8 +83,21 @@ function restyleLayer(layer: LayerSpecification): LayerSpecification {
   return { ...layer, paint } as LayerSpecification;
 }
 
+/** Only the metro area's tiles are ever requested, however far the view reaches. */
+function clipSources(sources: StyleSpecification['sources']): StyleSpecification['sources'] {
+  const { west, south, east, north } = BASEMAP_BOUNDS;
+  return Object.fromEntries(
+    Object.entries(sources).map(([id, source]) => [
+      id,
+      source.type === 'vector' || source.type === 'raster'
+        ? { ...source, bounds: [west, south, east, north] as [number, number, number, number] }
+        : source,
+    ]),
+  );
+}
+
 export function createAtlantaStyle(base: StyleSpecification): StyleSpecification {
-  return { ...base, sky: SKY, light: LIGHT, layers: base.layers.map(restyleLayer) };
+  return { ...base, sources: clipSources(base.sources), sky: SKY, light: LIGHT, layers: base.layers.map(restyleLayer) };
 }
 
 /** Plain dark canvas, so the transit network still works if the basemap is unreachable. */

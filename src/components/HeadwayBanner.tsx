@@ -55,7 +55,7 @@ export function HeadwayBanner({
         // The panel is drawn elsewhere in the page, so the pill has to point at it.
         aria-controls={isShown ? panelId : undefined}
         onClick={() => setIsOpen((open) => !open)}
-        className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/80 px-3.5 text-sm font-semibold tabular-nums backdrop-blur-xl transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
+        className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-full border bg-zinc-950/92 px-3.5 text-sm font-semibold tabular-nums transition-colors hover:bg-zinc-900/90 pointer-coarse:h-10 ${
           health.totalAlerts > 0
             ? 'border-amber-400/30 text-amber-200 hover:border-amber-400/50'
             : trains.length > 0

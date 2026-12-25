@@ -14,6 +14,7 @@ import { LINES, STATIONS_BY_ID, findNextBoardingTrain, planMartaTrip } from './d
 import { useTransitFeed } from './hooks/useTransitFeed';
 import { AtlantaMap } from './map/AtlantaMap';
 import { getStreetcarSnapshotAt } from './map/StreetcarLayer3D';
+import { CAMERA_BOUNDS, isInBox } from './shared/metro';
 import { clearShareLink, parseShareLink } from './shareLink';
 import type {
   CameraPreset,
@@ -172,6 +173,16 @@ export default function App() {
     geoWatchRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const { longitude: lng, latitude: lat, accuracy } = pos.coords;
+        if (!isInBox(CAMERA_BOUNDS, lng, lat)) {
+          // The camera cannot go there, so a dot would never be seen. Tapping again retries.
+          stopGeoWatch();
+          wantsGeoFlyRef.current = false;
+          lastGeoFixAtRef.current = 0;
+          setUserLocation(null);
+          setLocationStatus('error');
+          showLocationNotice('You’re outside the Atlanta area this map covers.');
+          return;
+        }
         lastGeoFixAtRef.current = Date.now();
         setUserLocation({ lng, lat, accuracy });
         setLocationStatus('active');

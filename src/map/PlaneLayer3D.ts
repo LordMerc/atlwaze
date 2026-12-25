@@ -17,8 +17,12 @@ import {
   normalizeBearing,
   offsetLngLat,
 } from './trackMath';
+import { isNearScreen, type FramePacer } from './framePacer';
 
 export const PLANE_LAYER_ID = 'atl-planes-3d';
+
+/** A plane passing close to the camera, plus its glow and selection halo. */
+const OFFSCREEN_MARGIN_PX = 1200;
 
 export interface InterpolatedPlanePosition {
   lng: number;
@@ -725,6 +729,11 @@ export class PlaneLayer3D implements CustomLayerInterface {
   private readonly scale = new THREE.Vector3();
   private readonly color = new THREE.Color();
 
+  /** Something was in view on the last step. If it then jumps away, its old spot is still redrawn. */
+  private wasOnScreen = false;
+
+  constructor(private readonly pacer: FramePacer) {}
+
   // --- Data ---------------------------------------------------------------------------------
 
   updateData(
@@ -914,12 +923,20 @@ export class PlaneLayer3D implements CustomLayerInterface {
   private readonly tick = (timestamp: number): void => {
     this.frameHandle = 0;
     if (!this.map) return;
+    // Not this frame: keep waiting, and let the next step cover the whole time since the last one.
+    if (!this.pacer.isDue(timestamp)) {
+      this.frameHandle = requestAnimationFrame(this.tick);
+      return;
+    }
     const dt = this.lastFrame ? Math.max(0, (timestamp - this.lastFrame) / 1000) : 0;
     this.lastFrame = timestamp;
 
     const now = performance.now() / 1000;
+    const { map } = this;
     let animating = false;
+    let anyOnScreen = false;
     for (const state of this.states.values()) {
+      const wasDrawn = state.presence > 0;
       const shown = this.visible && !state.leaving;
       state.presence = clamp(state.presence + (shown ? dt : -dt) / FADE_S, 0, 1);
       if (shown || state.presence > 0) {
@@ -928,12 +945,22 @@ export class PlaneLayer3D implements CustomLayerInterface {
       } else if (state.leaving) {
         this.states.delete(state.id);
       }
+      anyOnScreen ||= (wasDrawn || state.presence > 0) && this.isOnScreen(map, state);
     }
 
     // Nothing in the sky, or all hidden: sleep until `updateData` brings something new.
     if (animating) this.frameHandle = requestAnimationFrame(this.tick);
-    this.map.triggerRepaint();
+    if (anyOnScreen || this.wasOnScreen) this.pacer.repaint();
+    this.wasOnScreen = anyOnScreen;
   };
+
+  /** Checks the ground below too, which shows the plane's shadow and halo. */
+  private isOnScreen(map: MapLibreMap, { pose }: PlaneState): boolean {
+    return [pose.altitude, 0].some((altitude) => {
+      const spot = MercatorCoordinate.fromLngLat([pose.lng, pose.lat], altitude);
+      return isNearScreen(map, this.viewProjection, spot, OFFSCREEN_MARGIN_PX);
+    });
+  }
 
   private hasVisiblePlanes(): boolean {
     for (const state of this.states.values()) if (state.presence > 0) return true;
