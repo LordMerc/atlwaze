@@ -113,6 +113,13 @@ export function HeadwayBanner({
               ))}
             </ul>
 
+            {/* Shown in the panel, not a tooltip: phones have no hover. */}
+            {RAIL_LINES.some((line) => isUnmeasured(health.byLine[line])) && (
+              <p className="mt-2 text-[13px] leading-snug text-zinc-400">
+                Too few: spacing needs two trains heading the same way.
+              </p>
+            )}
+
             {health.alerts.length > 0 && (
               <div className="mt-3 border-t border-white/10 pt-3">
                 <h3 className="font-sign text-lg font-bold leading-none text-white">Alerts</h3>
@@ -132,10 +139,21 @@ export function HeadwayBanner({
   );
 }
 
+/**
+ * Spacing needs two trains heading the same way. A short line (Green) usually runs one each
+ * way, so it has trains but nothing to measure: that is not a missing feed.
+ */
+function isUnmeasured({ avgHeadwayMin, activeTrains }: LineHealth): boolean {
+  return avgHeadwayMin === null && activeTrains > 0;
+}
+
 function LineHealthRow({ health }: { health: LineHealth }) {
   const { line, activeTrains, avgHeadwayMin } = health;
+  const unmeasured = isUnmeasured(health);
   const status =
-    avgHeadwayMin === null ? { label: 'No data', dot: 'bg-zinc-500', text: 'text-zinc-400' } : LINE_STATUS[health.status];
+    avgHeadwayMin === null
+      ? { label: unmeasured ? 'Too few' : 'No data', dot: 'bg-zinc-500', text: 'text-zinc-400' }
+      : LINE_STATUS[health.status];
 
   return (
     <li className="flex h-9 items-center gap-2.5 text-[15px]">
