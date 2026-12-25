@@ -35,6 +35,8 @@ export interface SystemHealthSummary {
 
 const BUNCHED_BELOW_MIN = 2.5;
 const GAP_ABOVE_MIN = 18;
+/** A train standing longer than this before it leaves is not the next one out: others leave first. */
+const LEAVES_WITHIN_MIN = 10;
 
 /** Approximate end-to-end running time. */
 const LINE_RUNTIME_MIN: Record<MartaRailLine, number> = { RED: 38, GOLD: 38, BLUE: 30, GREEN: 14 };
@@ -105,6 +107,7 @@ function analyzeLine(line: MartaRailLine, trains: readonly TrainVehicle[]): Line
     const inOrder = active
       .filter((train) => train.direction === direction && !(train.held && train.waitingSeconds <= 0))
       .map((train) => ({ train, minutes: minutesIntoTrip(train) }))
+      .filter(({ minutes }) => minutes >= -LEAVES_WITHIN_MIN)
       .sort((a, b) => b.minutes - a.minutes);
 
     for (let i = 1; i < inOrder.length; i++) {
