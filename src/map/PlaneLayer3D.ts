@@ -1005,8 +1005,9 @@ export class PlaneLayer3D implements CustomLayerInterface {
     args: CustomRenderMethodInput,
   ): void {
     const { map, gpu } = this;
-    if (!map || !gpu || !this.hasVisiblePlanes()) return;
+    // Kept current even with nothing to draw: `isOnScreen` needs it to ask for the next frame.
     this.viewProjection.fromArray(Array.from(args.defaultProjectionData.mainMatrix));
+    if (!map || !gpu || !this.hasVisiblePlanes()) return;
 
     const { renderer, camera, scene } = gpu;
     const canvas = map.getCanvas();

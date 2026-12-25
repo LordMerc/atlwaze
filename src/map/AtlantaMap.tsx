@@ -1376,6 +1376,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
     let dashStep = 0;
     let labelTimer = 0;
     let labelsMoved = false;
+    let hasBusLabels = false;
     let trainBadgeTimer = 0;
     let boardingEtaTimer = 0;
     let lastCameraMoveAt = 0;
@@ -1422,8 +1423,14 @@ export function AtlantaMap(props: AtlantaMapProps) {
       if (!propsRef.current.showBuses || map.getZoom() < BUS_LABEL_MIN_ZOOM - 0.3) return;
       labelTimer = 0;
       // Each upload makes MapLibre place labels again and repaint until they have faded in.
-      if (!busLayer.hasBusOnScreen()) return;
+      // With no bus in view, clear them once so none is left hanging where a bus used to be.
+      if (!busLayer.hasBusOnScreen()) {
+        if (hasBusLabels) setSourceData(map, SOURCE.buses, { type: 'FeatureCollection', features: [] });
+        hasBusLabels = false;
+        return;
+      }
       labelsMoved = false;
+      hasBusLabels = true;
       const { buses: current, selectedBusId: selected = null } = propsRef.current;
       setSourceData(map, SOURCE.buses, busLabelData(current, busLayer, selected));
     };

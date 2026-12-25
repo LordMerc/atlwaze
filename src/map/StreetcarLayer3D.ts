@@ -883,6 +883,8 @@ export class StreetcarLayer3D implements CustomLayerInterface {
     args: CustomRenderMethodInput,
   ): void {
     const { map, gpu, loop } = this;
+    // Kept current even with nothing to draw: `isOnScreen` needs it to ask for the next frame.
+    this.viewProjection.fromArray(Array.from(args.defaultProjectionData.mainMatrix));
     if (!map || !gpu || this.presence <= 0) return;
 
     const { renderer, camera, scene } = gpu;
@@ -897,7 +899,6 @@ export class StreetcarLayer3D implements CustomLayerInterface {
     // Work in the loop's own meters. It is only 2 km across, so 32-bit values on the GPU stay
     // accurate to well under a millimeter and trams do not jitter at street level.
     const { origin, unitsPerMeter } = loop;
-    this.viewProjection.fromArray(Array.from(args.defaultProjectionData.mainMatrix));
     this.localToMercator
       .makeScale(unitsPerMeter, -unitsPerMeter, unitsPerMeter)
       .setPosition(origin.x, origin.y, 0);
