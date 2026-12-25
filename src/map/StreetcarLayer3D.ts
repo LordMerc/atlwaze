@@ -10,6 +10,7 @@ import { LINES, STREETCAR_STOPS } from '../data';
 import type { StreetcarInfo } from '../shared/types';
 import { evaluateStops, type ZoomStops } from './mapStyles';
 import { clamp, measurePolyline, normalizeBearing, projectOntoPolyline } from './trackMath';
+import { isNearScreen, type FramePacer } from './framePacer';
 
 export const STREETCAR_LAYER_ID = 'atl-streetcar-3d';
 
@@ -44,6 +45,9 @@ export interface StreetcarLayer3DOptions {
   /** Whether the streetcars start out shown. Defaults to true. */
   visible?: boolean;
 }
+
+/** Half a tram at the closest zoom, plus its glow and selection halo. */
+const OFFSCREEN_MARGIN_PX = 400;
 
 /** On-screen tram size, nose to tail. Real trams are a few pixels long at city zoom. */
 const TRAM_LENGTH_PX: ZoomStops = [
@@ -738,7 +742,10 @@ export class StreetcarLayer3D implements CustomLayerInterface {
   private readonly rearJoint: Point = { x: 0, y: 0 };
   private readonly tail: Point = { x: 0, y: 0 };
 
-  constructor(options: StreetcarLayer3DOptions = {}) {
+  constructor(
+    private readonly pacer: FramePacer,
+    options: StreetcarLayer3DOptions = {},
+  ) {
     this.visible = options.visible ?? true;
   }
 
@@ -816,12 +823,26 @@ export class StreetcarLayer3D implements CustomLayerInterface {
   private readonly tick = (timestamp: number): void => {
     this.frameHandle = 0;
     if (!this.map) return;
+    // Not this frame: keep waiting, and let the next step cover the whole time since the last one.
+    if (!this.pacer.isDue(timestamp)) {
+      this.frameHandle = requestAnimationFrame(this.tick);
+      return;
+    }
     const dt = this.lastFrame ? Math.max(0, (timestamp - this.lastFrame) / 1000) : 0;
     this.lastFrame = timestamp;
     this.presence = clamp(this.presence + (this.visible ? dt : -dt) / FADE_S, 0, 1);
     if (this.visible || this.presence > 0) this.frameHandle = requestAnimationFrame(this.tick);
-    this.map.triggerRepaint();
+    if (this.isOnScreen(this.map)) this.pacer.repaint();
   };
+
+  private isOnScreen(map: MapLibreMap): boolean {
+    const seconds = wallClockMs() / 1000;
+    return TRAMS.some((_, index) => {
+      const { lng, lat } = this.loop.poseAt(this.loop.entryAt(index, seconds).distance);
+      const spot = MercatorCoordinate.fromLngLat([lng, lat]);
+      return isNearScreen(map, this.viewProjection, spot, OFFSCREEN_MARGIN_PX);
+    });
+  }
 
   // --- CustomLayerInterface -----------------------------------------------------------------
 
@@ -862,6 +883,8 @@ export class StreetcarLayer3D implements CustomLayerInterface {
     args: CustomRenderMethodInput,
   ): void {
     const { map, gpu, loop } = this;
+    // Kept current even with nothing to draw: `isOnScreen` needs it to ask for the next frame.
+    this.viewProjection.fromArray(Array.from(args.defaultProjectionData.mainMatrix));
     if (!map || !gpu || this.presence <= 0) return;
 
     const { renderer, camera, scene } = gpu;
@@ -876,7 +899,6 @@ export class StreetcarLayer3D implements CustomLayerInterface {
     // Work in the loop's own meters. It is only 2 km across, so 32-bit values on the GPU stay
     // accurate to well under a millimeter and trams do not jitter at street level.
     const { origin, unitsPerMeter } = loop;
-    this.viewProjection.fromArray(Array.from(args.defaultProjectionData.mainMatrix));
     this.localToMercator
       .makeScale(unitsPerMeter, -unitsPerMeter, unitsPerMeter)
       .setPosition(origin.x, origin.y, 0);

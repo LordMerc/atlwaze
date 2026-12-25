@@ -2,6 +2,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
 import {
   AttributionControl,
+  LngLat,
   LngLatBounds,
   Map as MapLibreMap,
   Marker,
@@ -32,8 +33,10 @@ import type {
   TrainVehicle,
   TransitLineId,
 } from '../shared/types';
+import { CAMERA_BOUNDS } from '../shared/metro';
 import { BusLayer3D } from './BusLayer3D';
 import { attachCameraRig } from './cameraRig';
+import { FramePacer } from './framePacer';
 import { LANDMARK_BUILDING_FILTER, LandmarkLayer3D } from './LandmarkLayer3D';
 import { PlaneLayer3D } from './PlaneLayer3D';
 import { buildStreetcarStopsGeoJSON, StreetcarLayer3D } from './StreetcarLayer3D';
@@ -105,6 +108,20 @@ const HOME = {
   pitch: 56,
   bearing: -14,
 };
+const MAX_ZOOM = 18.5;
+/** Past this a sharper canvas costs far more than it shows. Slow devices step down from it. */
+const MAX_PIXEL_RATIO = 1.5;
+
+/**
+ * The zoom at which the screen's short side shows about 90 km: all of metro Atlanta and little
+ * else. Phones keep a floor low enough to fit a trip along a whole line above the bottom sheet.
+ */
+function minZoomFor(container: HTMLElement): number {
+  const side = Math.min(container.clientWidth, container.clientHeight) || 1;
+  const metersPerPixelAtZoom0 = (40_075_016.686 * Math.cos(HOME.center[1] * DEG)) / 512;
+  return clamp(Math.log2((metersPerPixelAtZoom0 * side) / 90_000), 8.5, 10);
+}
+
 type VehicleKind = 'train' | 'bus' | 'flight' | 'streetcar';
 const CHASE: Record<VehicleKind, { zoom: number; pitch: number }> = {
   train: { zoom: 15.6, pitch: 64 },
@@ -523,7 +540,7 @@ function createBoardingPill(
     `background:rgba(9,13,22,0.92);color:#f8fafc;border:1.5px solid ${color};` +
     `box-shadow:0 4px 16px rgba(0,0,0,0.65),0 0 14px ${color}55;` +
     "font:700 13px/1 'Barlow Semi Condensed',system-ui,sans-serif;" +
-    'padding:6px 10px;border-radius:999px;white-space:nowrap;backdrop-filter:blur(8px);' +
+    'padding:6px 10px;border-radius:999px;white-space:nowrap;' +
     'font-variant-numeric:tabular-nums';
   pill.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -1301,6 +1318,8 @@ export function AtlantaMap(props: AtlantaMapProps) {
 
     const isMobile = window.innerWidth < 768;
     const isTouch = window.matchMedia('(pointer: coarse)').matches;
+    // Kept, because the camera is constrained several times a frame and measuring can force a layout.
+    let minZoom = minZoomFor(container);
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
@@ -1308,10 +1327,18 @@ export function AtlantaMap(props: AtlantaMapProps) {
         ...HOME,
         zoom: isMobile ? 12.6 : HOME.zoom,
         pitch: isMobile ? 42 : HOME.pitch,
-        minZoom: 8.5,
-        maxZoom: 18.5,
+        minZoom,
+        maxZoom: MAX_ZOOM,
         maxPitch: 75,
-        pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+        renderWorldCopies: false,
+        transformConstrain: (center, zoom) => ({
+          center: new LngLat(
+            clamp(center.lng, CAMERA_BOUNDS.west, CAMERA_BOUNDS.east),
+            clamp(center.lat, CAMERA_BOUNDS.south, CAMERA_BOUNDS.north),
+          ),
+          zoom: clamp(zoom, minZoom, MAX_ZOOM),
+        }),
+        pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO),
         attributionControl: false,
         canvasContextAttributes: { antialias: true, contextType: 'webgl2' },
         locale: { 'Map.Title': 'Live 3D map of MARTA trains in Atlanta' },
@@ -1335,6 +1362,10 @@ export function AtlantaMap(props: AtlantaMapProps) {
     collapseAttribution();
     map.on('load', collapseAttribution);
     map.on('styledata', collapseAttribution);
+    map.on('resize', () => {
+      minZoom = minZoomFor(container);
+      map.setMinZoom(minZoom);
+    });
     const detachCameraRig = attachCameraRig(map, { onUserTakeover: releaseChase });
 
     const abort = new AbortController();
@@ -1345,6 +1376,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
     let dashStep = 0;
     let labelTimer = 0;
     let labelsMoved = false;
+    let hasBusLabels = false;
     let trainBadgeTimer = 0;
     let boardingEtaTimer = 0;
     let lastCameraMoveAt = 0;
@@ -1390,7 +1422,15 @@ export function AtlantaMap(props: AtlantaMapProps) {
       // Start just before the labels appear, so they are in place when they do.
       if (!propsRef.current.showBuses || map.getZoom() < BUS_LABEL_MIN_ZOOM - 0.3) return;
       labelTimer = 0;
+      // Each upload makes MapLibre place labels again and repaint until they have faded in.
+      // With no bus in view, clear them once so none is left hanging where a bus used to be.
+      if (!busLayer.hasBusOnScreen()) {
+        if (hasBusLabels) setSourceData(map, SOURCE.buses, { type: 'FeatureCollection', features: [] });
+        hasBusLabels = false;
+        return;
+      }
       labelsMoved = false;
+      hasBusLabels = true;
       const { buses: current, selectedBusId: selected = null } = propsRef.current;
       setSourceData(map, SOURCE.buses, busLabelData(current, busLayer, selected));
     };
@@ -1472,16 +1512,23 @@ export function AtlantaMap(props: AtlantaMapProps) {
       }
     };
 
+    const pacer = new FramePacer(map, {
+      isFollowing: () => chaseRef.current.target !== null,
+      onOverload: () => {
+        const ratio = map.getPixelRatio();
+        if (ratio > 1) map.setPixelRatio(Math.max(1, ratio - 0.25));
+      },
+    });
     const landmarkLayer = new LandmarkLayer3D({ visible: propsRef.current.show3DBuildings });
-    const streetcarLayer = new StreetcarLayer3D({ visible: propsRef.current.visibleLines.STREETCAR });
-    const planeLayer = new PlaneLayer3D();
-    const busLayer = new BusLayer3D({
+    const streetcarLayer = new StreetcarLayer3D(pacer, { visible: propsRef.current.visibleLines.STREETCAR });
+    const planeLayer = new PlaneLayer3D(pacer);
+    const busLayer = new BusLayer3D(pacer, {
       onFrame: () => {
         labelsMoved = true;
       },
     });
     // The train layer's loop never pauses, so it drives everything else that animates.
-    const trainLayer = new TrainLayer3D({
+    const trainLayer = new TrainLayer3D(pacer, {
       onFrame: (dt) => {
         const step = Math.min(dt, 0.1);
         animateTrip(step);
@@ -2212,7 +2259,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
             zoomGoalRef.current && now < zoomGoalRef.current.until
               ? zoomGoalRef.current.target
               : map.getZoom();
-          const nextZoom = clamp(base + step, 8.5, 18.5);
+          const nextZoom = clamp(base + step, map.getMinZoom(), MAX_ZOOM);
           zoomGoalRef.current = { target: nextZoom, until: now + 380 };
           map.easeTo({
             zoom: nextZoom,

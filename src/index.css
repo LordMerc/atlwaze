@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 @import "tailwindcss";
 
 /* Barlow is drawn from highway and transit signage. */
@@ -37,15 +36,15 @@
   }
 }
 
-/* The one HUD surface. The inset highlight reads as a lit top edge. */
+/* The one HUD surface. No backdrop blur: the browser would redo it on every map frame. The inset highlight reads as a lit top edge. */
 @utility glass {
-  @apply border border-white/10 bg-zinc-950/80 backdrop-blur-xl;
+  @apply border border-white/10 bg-zinc-950/92;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.06),
     0 25px 50px -12px rgb(0 0 0 / 0.6);
 }
 
-/* Menus nested inside glass. A nested backdrop-filter cannot see the map, so these are opaque. */
+/* Menus nested inside glass. Opaque, so the panel beneath does not show through. */
 @utility glass-menu {
   @apply border border-white/10 bg-zinc-950;
   box-shadow:

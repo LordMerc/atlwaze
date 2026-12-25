@@ -545,7 +545,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => onPickPreset(preset)}
-                className="h-9 whitespace-nowrap rounded-full border border-white/10 bg-zinc-950/80 px-3.5 text-sm font-medium text-zinc-200 backdrop-blur-xl transition-colors hover:border-white/25 hover:text-white active:bg-zinc-800 pointer-coarse:h-10 pointer-coarse:px-4"
+                className="h-9 whitespace-nowrap rounded-full border border-white/10 bg-zinc-950/92 px-3.5 text-sm font-medium text-zinc-200 transition-colors hover:border-white/25 hover:text-white active:bg-zinc-800 pointer-coarse:h-10 pointer-coarse:px-4"
               >
                 {preset.label}
               </button>

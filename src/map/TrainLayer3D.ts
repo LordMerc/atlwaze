@@ -28,6 +28,7 @@ import {
   type DeadReckoningAnchor,
   type MeasuredPolyline,
 } from './trackMath';
+import { isNearScreen, type FramePacer } from './framePacer';
 
 export const TRAIN_LAYER_ID = 'atl-trains-3d';
 export const DEFAULT_TRAIN_STYLE: TrainStyleId = 'neon-bullet';
@@ -48,6 +49,9 @@ export interface TrainLayer3DOptions {
   /** Runs once per animation frame, after trains have moved. */
   onFrame?: (dtSeconds: number) => void;
 }
+
+/** Half the longest train at the closest zoom, plus its headlight beams. */
+const OFFSCREEN_MARGIN_PX = 900;
 
 /** On-screen car size. Real cars are 23 m, about two pixels at city zoom, so they are exaggerated. */
 const CAR_LENGTH_PX: ZoomStops = [
@@ -685,8 +689,13 @@ export class TrainLayer3D implements CustomLayerInterface {
   private readonly rotation = new THREE.Quaternion();
   private readonly scale = new THREE.Vector3();
   private readonly color = new THREE.Color();
+  /** Something was in view on the last step. If it then jumps away, its old spot is still redrawn. */
+  private wasOnScreen = false;
 
-  constructor(private readonly options: TrainLayer3DOptions = {}) {}
+  constructor(
+    private readonly pacer: FramePacer,
+    private readonly options: TrainLayer3DOptions = {},
+  ) {}
 
   // --- Data ---------------------------------------------------------------------------------
 
@@ -871,11 +880,14 @@ export class TrainLayer3D implements CustomLayerInterface {
   private readonly tick = (timestamp: number): void => {
     if (!this.map) return;
     this.frameHandle = requestAnimationFrame(this.tick);
+    // The next step covers the whole time since the last one, however many frames that was.
+    if (!this.pacer.isDue(timestamp)) return;
     const dt = this.lastFrame ? Math.max(0, (timestamp - this.lastFrame) / 1000) : 0;
     this.lastFrame = timestamp;
 
     const now = performance.now() / 1000;
-    const hadTrains = this.states.size > 0;
+    const { map } = this;
+    let anyOnScreen = false;
     for (const state of this.states.values()) {
       const next = advanceDistance(state.distance, state.anchor, state.heading, now, dt);
       state.distance = clamp(next, 0, state.track.polyline.length);
@@ -885,13 +897,22 @@ export class TrainLayer3D implements CustomLayerInterface {
       state.motion += ((moving ? 1 : 0) - state.motion) * dampFactor(2, dt);
 
       const shown = !state.leaving && this.visibleLines[state.line] !== false;
+      const wasDrawn = state.presence > 0;
       state.presence = clamp(state.presence + (shown ? dt : -dt) / 0.45, 0, 1);
+      anyOnScreen ||= (wasDrawn || state.presence > 0) && this.isOnScreen(map, state);
       if (state.leaving && state.presence === 0) this.states.delete(state.id);
     }
 
     this.options.onFrame?.(dt);
-    if (hadTrains) this.map?.triggerRepaint();
+    if (anyOnScreen || this.wasOnScreen) this.pacer.repaint();
+    this.wasOnScreen = anyOnScreen;
   };
+
+  private isOnScreen(map: MapLibreMap, state: TrainState): boolean {
+    const { lng, lat } = sampleAtDistance(state.track.polyline, state.distance);
+    const spot = MercatorCoordinate.fromLngLat([lng, lat]);
+    return isNearScreen(map, this.viewProjection, spot, OFFSCREEN_MARGIN_PX);
+  }
 
   // --- CustomLayerInterface -----------------------------------------------------------------
 

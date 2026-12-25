@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import compression from 'compression';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { STATIONS_BY_ID } from '../src/data/index';
@@ -27,6 +28,7 @@ function sendFeed(res: Response, body: unknown): void {
 }
 
 const app = express();
+app.use(compression());
 app.use(cors());
 // The default for /api. Only successful feed responses opt in to caching, so errors never stick at the edge.
 app.use('/api', (_req, res, next) => {
@@ -91,6 +93,8 @@ app.use('/api', (_req, res) => {
 
 if (HAS_WEB_BUILD) {
   const indexHtml = readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
+  // Vite puts a content hash in these names, so a cached copy can never be out of date.
+  app.use('/assets', express.static(path.join(DIST_DIR, 'assets'), { maxAge: '1y', immutable: true }));
   app.use(
     express.static(DIST_DIR, {
       index: false,
