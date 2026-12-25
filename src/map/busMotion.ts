@@ -546,7 +546,11 @@ function advanceOnPath(motion: BusMotion, path: BusPath, now: number, dt: number
   motion.offsetEast = 0;
   motion.offsetNorth = 0;
   placeOnPath(motion, path);
-  motion.bearing = headingOnPath(motion, path);
+  // At the tip of a hairpin the last step can swing the heading far round. The bus is left to turn
+  // to it over the next frames instead of snapping.
+  const resting = headingOnPath(motion, path);
+  if (Math.abs(normalizeBearing(resting - motion.bearing + 180) - 180) > 0.2) return true;
+  motion.bearing = resting;
   return false;
 }
 
