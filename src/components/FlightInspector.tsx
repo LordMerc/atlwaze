@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Plane, PlaneLanding, PlaneTakeoff, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
+import { describeFeedWait, type FeedReach } from '../hooks/useTransitFeed';
 import type { CardinalDirection, FlightVehicle } from '../shared/types';
 import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
@@ -29,6 +30,7 @@ interface FlightInspectorProps {
   flightId: string;
   /** Null when the selected flight has dropped out of the feed. */
   flight: FlightVehicle | null;
+  feedReach: FeedReach;
   isFollowing: boolean;
   onToggleFollow: () => void;
   onClose: () => void;
@@ -38,6 +40,7 @@ interface FlightInspectorProps {
 export function FlightInspector({
   flightId,
   flight,
+  feedReach,
   isFollowing,
   onToggleFollow,
   onClose,
@@ -47,6 +50,7 @@ export function FlightInspector({
   if (flight && flight.callsign !== callsign) setCallsign(flight.callsign);
 
   if (!flight) {
+    const waitText = describeFeedWait(feedReach, 'flight');
     return (
       <MobileSheet label={`Flight ${callsign}`} onClose={onClose}>
         <div className="px-4 pb-4 pt-1 md:p-5">
@@ -54,10 +58,16 @@ export function FlightInspector({
             <h2 className="min-w-0 break-words font-sign text-2xl font-bold leading-none text-white">{callsign}</h2>
             <PanelCloseButton label="Close flight details" onClose={onClose} />
           </div>
-          <p className="mt-3 text-sm font-semibold text-zinc-100">Aircraft left ATL airspace</p>
-          <p className="mt-1 text-sm leading-relaxed text-zinc-300">
-            It is no longer in the flight feed. It will reappear here if it is reported again.
-          </p>
+          {waitText ? (
+            <p className="mt-3 text-sm leading-relaxed text-zinc-300">{waitText}</p>
+          ) : (
+            <>
+              <p className="mt-3 text-sm font-semibold text-zinc-100">Aircraft left ATL airspace</p>
+              <p className="mt-1 text-sm leading-relaxed text-zinc-300">
+                It is no longer in the flight feed. It will reappear here if it is reported again.
+              </p>
+            </>
+          )}
         </div>
       </MobileSheet>
     );
@@ -71,7 +81,17 @@ export function FlightInspector({
     <MobileSheet
       label={`Flight ${flight.callsign}`}
       onClose={onClose}
-      footer={<FollowButton subject="Flight" isFollowing={isFollowing} onToggle={onToggleFollow} />}
+      footer={
+        <FollowButton
+          subject="Flight"
+          isFollowing={isFollowing}
+          onToggle={onToggleFollow}
+          share={{
+            target: { kind: 'flight', id: flight.id },
+            title: `${flight.callsign} · ${flight.airline}`,
+          }}
+        />
+      }
     >
       <div className="px-4 pb-3 pt-1 md:p-5">
         <div className="flex items-start justify-between gap-3">

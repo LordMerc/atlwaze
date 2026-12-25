@@ -1288,8 +1288,9 @@ export function AtlantaMap(props: AtlantaMapProps) {
     propsRef.current = props;
   });
 
+  // Reported even with nothing to release: moving the map also calls off a follow that is still
+  // waiting for its vehicle to turn up.
   const releaseChase = () => {
-    if (!chaseRef.current.target) return;
     chaseRef.current.target = null;
     propsRef.current.onStopFollow();
   };

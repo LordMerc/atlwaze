@@ -9,6 +9,7 @@ Live 3D Atlanta MARTA transit map inspired by [subwaze.io](https://subwaze.io/),
 - **3D Atlanta Landmarks** — Mercedes-Benz Stadium, Bank of America Plaza, Westin Peachtree Plaza, SkyView Atlanta, King & Queen Towers, and Hartsfield-Jackson ATC Tower
 - **Optional Live ATL Flights** (toggleable in the dock) with 3D aircraft & Flight Inspector
 - **Point-to-Point MARTA Rail Trip Planner** with per-leg line colors, transfer guidance, live next-train ETAs, and connecting buses at your destination
+- **Shareable links** — send a link that opens the map following one train, bus, streetcar or flight, or showing a planned trip
 - **Sky & Atmosphere Themes** — Neon Midnight, Peachtree Dusk, Golden Hour ATL
 - **WASD + Q/E + R/F** smooth desktop camera controls & native swipeable mobile bottom sheets
 

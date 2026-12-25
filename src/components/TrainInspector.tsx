@@ -1,7 +1,7 @@
 import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { LINES } from '../data';
-import { secondsRemaining, useNow } from '../hooks/useTransitFeed';
+import { describeFeedWait, secondsRemaining, useNow, type FeedReach } from '../hooks/useTransitFeed';
 import type { CardinalDirection, TrainVehicle } from '../shared/types';
 import { FollowButton } from './FollowButton';
 import { LineBadge } from './LineFilterBar';
@@ -46,6 +46,7 @@ interface TrainInspectorProps {
   trainId: string;
   /** Null when the selected train has dropped out of the feed. */
   train: TrainVehicle | null;
+  feedReach: FeedReach;
   lastUpdated: number | null;
   isFollowing: boolean;
   onToggleFollow: () => void;
@@ -56,6 +57,7 @@ interface TrainInspectorProps {
 export function TrainInspector({
   trainId,
   train,
+  feedReach,
   lastUpdated,
   isFollowing,
   onToggleFollow,
@@ -78,7 +80,8 @@ export function TrainInspector({
             <PanelCloseButton label="Close train details" onClose={onClose} />
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-            This train is not in the feed right now. It will reappear here if MARTA reports it again.
+            {describeFeedWait(feedReach, 'train') ??
+              'This train is not in the feed right now. It will reappear here if MARTA reports it again.'}
           </p>
         </div>
       </MobileSheet>
@@ -96,6 +99,10 @@ export function TrainInspector({
           subject="Train"
           isFollowing={isFollowing}
           onToggle={onToggleFollow}
+          share={{
+            target: { kind: 'train', id: train.id },
+            title: `Train ${train.id} · ${LINES[train.line].name} to ${train.destination}`,
+          }}
           details={{ isOpen: showMore, onToggle: () => setShowMore((open) => !open) }}
         />
       }

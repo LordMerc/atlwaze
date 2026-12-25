@@ -1,6 +1,6 @@
 import { BusFront, MapPin } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNow } from '../hooks/useTransitFeed';
+import { describeFeedWait, useNow, type FeedReach } from '../hooks/useTransitFeed';
 import type { BusNextStop, BusVehicle, CardinalDirection } from '../shared/types';
 import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
@@ -25,15 +25,17 @@ interface BusInspectorProps {
   busId: string;
   /** Null when the selected bus has dropped out of the feed. */
   bus: BusVehicle | null;
+  feedReach: FeedReach;
   isFollowing: boolean;
   onToggleFollow: () => void;
   onClose: () => void;
 }
 
 /** Mount with `key={busId}`, so the remembered fleet number never outlives its bus. */
-export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose }: BusInspectorProps) {
+export function BusInspector({ busId, bus, feedReach, isFollowing, onToggleFollow, onClose }: BusInspectorProps) {
   // Feed ids differ from the fleet number painted on the bus. Remember the number for when the bus drops out.
-  const [fleetNumber, setFleetNumber] = useState(bus?.label ?? busId);
+  // A shared link can name a bus that was never seen here, which leaves the number unknown.
+  const [fleetNumber, setFleetNumber] = useState(bus?.label ?? null);
   if (bus && bus.label !== fleetNumber) setFleetNumber(bus.label);
   const [showMore, setShowMore] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -43,15 +45,17 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
   }, [showMore]);
 
   if (!bus) {
+    const name = fleetNumber === null ? 'Bus' : `Bus #${fleetNumber}`;
     return (
-      <MobileSheet label={`Bus ${fleetNumber}`} onClose={onClose}>
+      <MobileSheet label={name} onClose={onClose}>
         <div className="px-4 pb-4 pt-1 md:p-5">
           <div className="flex items-start justify-between gap-3">
-            <h2 className="font-sign text-2xl font-bold leading-none text-white">Bus #{fleetNumber}</h2>
+            <h2 className="font-sign text-2xl font-bold leading-none text-white">{name}</h2>
             <PanelCloseButton label="Close bus details" onClose={onClose} />
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-            Bus no longer reporting. It will reappear here if MARTA reports it again.
+            {describeFeedWait(feedReach, 'bus') ??
+              'Bus no longer reporting. It will reappear here if MARTA reports it again.'}
           </p>
         </div>
       </MobileSheet>
@@ -69,6 +73,10 @@ export function BusInspector({ busId, bus, isFollowing, onToggleFollow, onClose 
           subject="Bus"
           isFollowing={isFollowing}
           onToggle={onToggleFollow}
+          share={{
+            target: { kind: 'bus', id: bus.id },
+            title: bus.routeId ? `Bus ${bus.label} on Route ${bus.routeId}` : `Bus ${bus.label}`,
+          }}
           details={{ isOpen: showMore, onToggle: () => setShowMore((open) => !open) }}
         />
       }

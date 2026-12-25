@@ -1,4 +1,6 @@
 import { ChevronUp, Video } from 'lucide-react';
+import type { ShareTarget } from '../shareLink';
+import { ShareButton } from './ShareButton';
 
 export function PulseDot() {
   return (
@@ -14,18 +16,16 @@ interface FollowButtonProps {
   subject: string;
   isFollowing: boolean;
   onToggle: () => void;
+  share: { target: ShareTarget; title: string };
   /** Phones only: a second button, joined to Follow, that shows or hides the panel's extra stats. */
   details?: { isOpen: boolean; onToggle: () => void };
 }
 
-/** Panel footer that starts and stops the chase cam. Shared by every vehicle panel. */
-export function FollowButton({ subject, isFollowing, onToggle, details }: FollowButtonProps) {
-  // Beside the details button there is no room for the long labels on a phone.
-  const longOnly = details ? 'max-md:hidden' : '';
-
+/** Panel footer that starts and stops the chase cam, and shares a link to the vehicle. Shared by every vehicle panel. */
+export function FollowButton({ subject, isFollowing, onToggle, share, details }: FollowButtonProps) {
   return (
     <div className="border-t border-white/10 px-4 py-2 md:p-3">
-      <div role="group" aria-label={`${subject} actions`} className="flex max-md:btn-group">
+      <div role="group" aria-label={`${subject} actions`} className="flex max-md:btn-group md:gap-2">
         <button
           type="button"
           aria-pressed={isFollowing}
@@ -40,18 +40,13 @@ export function FollowButton({ subject, isFollowing, onToggle, details }: Follow
             <>
               <PulseDot />
               <span>
-                Following
-                <span className={longOnly}> — Exit Chase Cam</span>
-                {details && <span className="md:hidden"> · Stop</span>}
+                Following · Stop
               </span>
             </>
           ) : (
             <>
               <Video className="size-4.5 shrink-0" aria-hidden />
-              <span>
-                Follow {subject}
-                <span className={longOnly}> (3D Chase Cam)</span>
-              </span>
+              <span>Follow {subject}</span>
             </>
           )}
         </button>
@@ -70,6 +65,11 @@ export function FollowButton({ subject, isFollowing, onToggle, details }: Follow
             />
           </button>
         )}
+        <ShareButton
+          {...share}
+          description={`Share this ${subject.toLowerCase()}`}
+          className="relative grid h-11 w-12 shrink-0 place-items-center bg-white/10 text-zinc-100 transition-colors hover:bg-white/15 active:bg-white/20 md:h-12 md:rounded-xl"
+        />
       </div>
     </div>
   );

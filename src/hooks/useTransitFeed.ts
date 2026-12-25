@@ -22,6 +22,16 @@ const NO_ARRIVALS: Record<string, TrainArrivalPrediction[]> = {};
 
 export type FeedSource = 'live' | 'simulated';
 
+/** Whether a feed has answered yet. A vehicle missing from one that has not may still turn up. */
+export type FeedReach = 'waiting' | 'unreachable' | 'answered';
+
+/** What to say about a missing vehicle while its feed has not answered. null once it has. */
+export function describeFeedWait(reach: FeedReach, subject: string): string | null {
+  if (reach === 'waiting') return `Looking for this ${subject}…`;
+  if (reach === 'unreachable') return 'Can’t reach the live feed. Still trying…';
+  return null;
+}
+
 export interface TransitFeed {
   trains: TrainVehicle[];
   arrivalsByStation: Record<string, TrainArrivalPrediction[]>;
@@ -31,6 +41,9 @@ export interface TransitFeed {
   railSource: FeedSource | null;
   busSource: FeedSource | null;
   flightSource: FeedSource | null;
+  railReach: FeedReach;
+  busReach: FeedReach;
+  flightReach: FeedReach;
   railNotice: string | null;
   /** Client clock (ms) when the rail feed last arrived. Countdowns tick from here. */
   lastUpdated: number | null;
@@ -108,6 +121,11 @@ function usePolledJson<T>(
   return state;
 }
 
+function reachOf({ data, error }: PollState<unknown>): FeedReach {
+  if (data !== null) return 'answered';
+  return error === null ? 'waiting' : 'unreachable';
+}
+
 export function useTransitFeed(showBuses: boolean, showFlights = true): TransitFeed {
   const [refreshNonce, setRefreshNonce] = useState(0);
   const refresh = useCallback(() => setRefreshNonce((nonce) => nonce + 1), []);
@@ -129,6 +147,9 @@ export function useTransitFeed(showBuses: boolean, showFlights = true): TransitF
     railSource: rail.data?.source ?? null,
     busSource: bus.data?.source ?? null,
     flightSource: flight.data?.source ?? null,
+    railReach: reachOf(rail),
+    busReach: reachOf(bus),
+    flightReach: reachOf(flight),
     railNotice: rail.data?.notice ?? null,
     lastUpdated: rail.receivedAt,
     isLoading: rail.data === null && rail.error === null,
