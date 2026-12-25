@@ -21,6 +21,9 @@ const STATUS_LABELS: Record<TrainVehicle['status'], { label: string; className: 
   DELAYED: { label: 'DELAYED', className: 'bg-rose-400/15 text-rose-300' },
 };
 
+/** Shown instead of the status while a train stands at the last stop of its trip. */
+const TRIP_ENDED_LABEL = { label: 'LAST STOP', className: 'bg-zinc-400/15 text-zinc-300' };
+
 const MPH_PER_MPS = 2.23694;
 
 /** Closes the sheet it sits in. Shared with the other panels. */
@@ -82,7 +85,7 @@ export function TrainInspector({
     );
   }
 
-  const status = STATUS_LABELS[train.status];
+  const status = train.tripEnded ? TRIP_ENDED_LABEL : STATUS_LABELS[train.status];
 
   return (
     <MobileSheet
@@ -165,7 +168,8 @@ function NextStop({ train, lastUpdated, onSelectStation }: NextStopProps) {
   const isBoarding = train.status === 'BOARDING';
 
   let eta = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
-  if (isBoarding) eta = 'BRD';
+  if (train.tripEnded) eta = 'END';
+  else if (isBoarding) eta = 'BRD';
   else if (remaining === 0) eta = 'ARR';
 
   return (

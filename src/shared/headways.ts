@@ -63,8 +63,12 @@ function minutesIntoTrip(train: TrainVehicle): number {
   // Progress runs from terminus A to B: southbound on Red/Gold, eastbound on Blue/Green.
   const forward = train.direction === 'S' || train.direction === 'E';
   const origin = LINES[train.line].stationIds.at(forward ? 0 : -1);
-  if (train.nextStationId === origin) return -Math.max(0, train.waitingSeconds) / 60;
-  return (forward ? train.progress : 1 - train.progress) * LINE_RUNTIME_MIN[train.line];
+  const waiting = Math.max(0, train.waitingSeconds) / 60;
+  if (train.nextStationId === origin) return -waiting;
+  const travelled = (forward ? train.progress : 1 - train.progress) * LINE_RUNTIME_MIN[train.line];
+  // A trip can also start partway along the line; a train standing there has yet to leave.
+  const standing = train.status === 'BOARDING' && train.speedMps === 0;
+  return standing ? travelled - waiting : travelled;
 }
 
 function createAlert(
@@ -97,8 +101,9 @@ function analyzeLine(line: MartaRailLine, trains: readonly TrainVehicle[]): Line
   const alerts: HeadwayAlert[] = [];
 
   for (const direction of DIRECTIONS[line]) {
+    // Once a train the feed has dropped is due, it is on the map but has no known place in the spacing.
     const inOrder = active
-      .filter((train) => train.direction === direction)
+      .filter((train) => train.direction === direction && !(train.held && train.waitingSeconds <= 0))
       .map((train) => ({ train, minutes: minutesIntoTrip(train) }))
       .sort((a, b) => b.minutes - a.minutes);
 
