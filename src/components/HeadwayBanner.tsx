@@ -116,7 +116,7 @@ export function HeadwayBanner({
             {/* Shown in the panel, not a tooltip: phones have no hover. */}
             {RAIL_LINES.some((line) => isUnmeasured(health.byLine[line])) && (
               <p className="mt-2 text-[13px] leading-snug text-zinc-400">
-                Too few: spacing needs two trains heading the same way.
+                Too few: spacing needs two trains in service heading the same way.
               </p>
             )}
 

@@ -318,6 +318,8 @@ export function findNextBoardingTrain(
 
     for (const train of trains) {
       if (train.line !== firstLeg.line || train.direction !== dir) continue;
+      // Once a train the feed has dropped is due, nothing says where it is or when it leaves.
+      if (train.held && train.waitingSeconds <= 0) continue;
       const approaching = forward
         ? train.progress <= fromProg + 0.015
         : train.progress >= fromProg - 0.015;

@@ -34,8 +34,17 @@ const SCHEDULED_SLACK_S = 2 * 60;
 /** Prediction noise smaller than this must not move a train backwards. */
 const MAX_BACKTRACK_M = 1_200;
 const FORGET_POSITION_AFTER_MS = 2 * 60_000;
+/**
+ * MARTA stops listing a train at the last stop of a trip, sometimes a little before it gets
+ * there, and lists it again minutes later when its next trip is ready. It can also drop a train
+ * that is waiting to depart. The train stays on the map at that station for this long past its
+ * due time, so a turnaround does not look like a train vanishing.
+ */
+const HOLD_BETWEEN_TRIPS_S = 6 * 60;
+/** How long past due a train stays at its next station when the feed drops it mid-trip. */
+const HOLD_MID_TRIP_S = 2 * 60;
 
-interface Arrival {
+export interface Arrival {
   station: StationInfo;
   line: MartaRailLine;
   direction: CardinalDirection;
@@ -146,25 +155,66 @@ function terminalNameFor(line: MartaRailLine, forward: boolean): string {
   return STATIONS_BY_ID[forward ? ids[ids.length - 1] : ids[0]].name;
 }
 
+/** What the feed last said about a train, kept so it stays on the map when the feed drops it. */
+interface Sighting {
+  /** The train as built from the feed at `seenAt`. */
+  train: TrainVehicle;
+  seenAt: number;
+  /** The feed listed no stop after the next one, so this trip ends there. */
+  lastStop: boolean;
+  /** The train is standing at its next station, waiting to start this trip. */
+  waitingToDepart: boolean;
+}
+
+/** Keyed by train id alone: a train turning around changes direction, and may change line. */
+const sightings = new Map<string, Sighting>();
+
+/** Seconds until a remembered train is due at its next station; negative once it is overdue. */
+function remainingSeconds(sighting: Sighting, now: number): number {
+  return sighting.train.waitingSeconds - (now - sighting.seenAt) / 1000;
+}
+
+function isForgotten(sighting: Sighting, now: number): boolean {
+  const betweenTrips = sighting.lastStop || sighting.waitingToDepart;
+  return -remainingSeconds(sighting, now) > (betweenTrips ? HOLD_BETWEEN_TRIPS_S : HOLD_MID_TRIP_S);
+}
+
+/**
+ * True when the train is known to be standing at `station` to begin this trip: its last trip
+ * ended there, or it was already waiting there. Trips can start at any station (a short turn),
+ * where the arrival time alone would place the train out on the track on its way in.
+ */
+function isStandingAt(seen: Sighting | undefined, { line, direction, station }: Arrival): boolean {
+  if (!seen || seen.train.nextStationId !== station.id) return false;
+  const sameTrip = seen.train.line === line && seen.train.direction === direction;
+  return sameTrip ? seen.waitingToDepart : seen.lastStop;
+}
+
 function buildTrain(arrivals: Arrival[], now: number, updatedAt: string): TrainVehicle | undefined {
   // Stations off this line's map cannot place a train.
-  const next = arrivals
-    .filter(({ station, line }) => LINES[line].stationIds.includes(station.id))
-    .reduce<Arrival | undefined>((a, b) => (a && a.waitingSeconds <= b.waitingSeconds ? a : b), undefined);
+  const onLine = arrivals.filter(({ station, line }) => LINES[line].stationIds.includes(station.id));
+  const next = onLine.reduce<Arrival | undefined>(
+    (a, b) => (a && a.waitingSeconds <= b.waitingSeconds ? a : b),
+    undefined,
+  );
   if (!next) return undefined;
 
   const { line, direction, station, trainId } = next;
   const waitingSeconds = Math.max(0, Math.round(next.waitingSeconds));
-  const approach = locateApproachingTrain(line, direction, station.id, waitingSeconds);
+  const standing = isStandingAt(sightings.get(trainId), next);
+  const approach = locateApproachingTrain(line, direction, station.id, standing ? 0 : waitingSeconds);
   if (!approach) return undefined;
 
-  if (approach.atOrigin && waitingSeconds > SHOW_BEFORE_DEPARTURE_S) return undefined;
-  if (!approach.atOrigin && !next.isRealtime && approach.excessSeconds > SCHEDULED_SLACK_S) return undefined;
+  const waitingToDepart = standing || approach.atOrigin;
+  if (!standing) {
+    if (approach.atOrigin && waitingSeconds > SHOW_BEFORE_DEPARTURE_S) return undefined;
+    if (!approach.atOrigin && !next.isRealtime && approach.excessSeconds > SCHEDULED_SLACK_S) return undefined;
+  }
 
   const forward = isForward(line, direction);
   const progress = steadyProgress(line, `${line}-${trainId}-${direction}`, approach.progress, forward, now);
 
-  return {
+  const train: TrainVehicle = {
     id: trainId,
     line,
     direction,
@@ -173,15 +223,50 @@ function buildTrain(arrivals: Arrival[], now: number, updatedAt: string): TrainV
     nextStationId: station.id,
     nextStationName: station.name,
     waitingSeconds,
-    status: approach.atOrigin ? 'BOARDING' : statusFor(waitingSeconds),
+    status: waitingToDepart ? 'BOARDING' : statusFor(waitingSeconds),
     isRealtime: next.isRealtime,
     carCount: carCountFor(line, trainId),
     updatedAt,
   };
+  sightings.set(trainId, { train, seenAt: now, lastStop: onLine.length === 1, waitingToDepart });
+  return train;
 }
 
-function buildLiveResponse(arrivals: Arrival[], fetchedAt: number): TrainsApiResponse {
-  const now = Date.now();
+/** A train the feed has stopped listing: it runs on to its next station and stands there. */
+function holdTrain(sighting: Sighting, now: number, updatedAt: string): TrainVehicle | undefined {
+  const { train, lastStop, waitingToDepart } = sighting;
+  const { line, direction } = train;
+  const waitingSeconds = Math.max(0, Math.round(remainingSeconds(sighting, now)));
+  const arrived = waitingSeconds === 0;
+  const approach = locateApproachingTrain(
+    line,
+    direction,
+    train.nextStationId,
+    waitingToDepart ? 0 : waitingSeconds,
+  );
+  if (!approach) return undefined;
+
+  const progress = steadyProgress(
+    line,
+    `${line}-${train.id}-${direction}`,
+    approach.progress,
+    isForward(line, direction),
+    now,
+  );
+  const held: TrainVehicle = {
+    ...train,
+    ...positionAtProgress(line, direction, progress, approach.speedMps),
+    waitingSeconds,
+    status: waitingToDepart || arrived ? 'BOARDING' : statusFor(waitingSeconds),
+    updatedAt,
+    held: true,
+  };
+  if (lastStop && arrived && !waitingToDepart) held.tripEnded = true;
+  return held;
+}
+
+/** Exported, with `now` as a parameter, so recorded feeds can be replayed against it. */
+export function buildLiveResponse(arrivals: Arrival[], fetchedAt: number, now = Date.now()): TrainsApiResponse {
   // Count down since the fetch, so trains keep moving while the feed is cached.
   const elapsed = (now - fetchedAt) / 1000;
   const updatedAt = new Date(fetchedAt).toISOString();
@@ -205,9 +290,19 @@ function buildLiveResponse(arrivals: Arrival[], fetchedAt: number): TrainsApiRes
     if (!best || soonest < best.soonest) earliest.set(rows[0].trainId, { rows, soonest });
   }
 
+  for (const [id, sighting] of sightings) {
+    if (isForgotten(sighting, now)) sightings.delete(id);
+  }
   const trains = [...earliest.values()]
     .map(({ rows }) => buildTrain(rows, now, updatedAt))
     .filter((train) => train !== undefined);
+  // Trains the feed dropped, or lists too far ahead to show, stay where they were last headed.
+  const listed = new Set(trains.map((train) => train.id));
+  for (const [id, sighting] of sightings) {
+    if (listed.has(id)) continue;
+    const held = holdTrain(sighting, now, updatedAt);
+    if (held) trains.push(held);
+  }
   for (const [key, { at }] of lastProgress) {
     if (now - at > FORGET_POSITION_AFTER_MS) lastProgress.delete(key);
   }

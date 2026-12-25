@@ -58,6 +58,10 @@ export interface TrainVehicle {
   nextStationName: string;
   waitingSeconds: number;
   status: 'IN_TRANSIT' | 'ARRIVING' | 'BOARDING' | 'DELAYED';
+  /** Not in the feed right now: shown running on to, then standing at, the station it was headed for. */
+  held?: boolean;
+  /** Standing at the last stop of a finished trip, until the feed reports its next trip. */
+  tripEnded?: boolean;
   isRealtime: boolean;
   carCount: number; // 2, 4, or 6 cars
   updatedAt: string;

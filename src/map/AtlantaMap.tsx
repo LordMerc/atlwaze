@@ -339,6 +339,8 @@ function trainBadgeData(
 
 /** True when a train is on one of the trip's legs, heading the right way, and hasn't passed the boarding station yet. */
 function isTrainCatchableForTrip(train: TrainVehicle, trip: PlannedTrip): boolean {
+  // A train standing at the end of its trip goes no further in this direction.
+  if (train.tripEnded) return false;
   for (const leg of trip.legs) {
     if (train.line !== leg.line || train.direction !== leg.direction) continue;
     const fromProg = getStationTrackProgress(leg.line, leg.fromStationId);
@@ -1771,7 +1773,11 @@ export function AtlantaMap(props: AtlantaMapProps) {
           {
             type: 'Feature',
             geometry: { type: 'Point', coordinates: [nextStation.lng, nextStation.lat] },
-            properties: { label: `NEXT STOP · ${nextStation.name}${etaText}` },
+            properties: {
+              label: selectedTrain.tripEnded
+                ? `LAST STOP · ${nextStation.name}`
+                : `NEXT STOP · ${nextStation.name}${etaText}`,
+            },
           },
         ],
       });
