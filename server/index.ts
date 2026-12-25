@@ -6,6 +6,7 @@ import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { STATIONS_BY_ID } from '../src/data/index';
 import type { ServiceStatusResponse } from '../src/shared/types';
+import { getBusShape, hasBusShapes } from './busStops';
 import { getBuses } from './martaBus';
 import { getFlights } from './flights';
 import { getTrains, hasMartaApiKey } from './martaRail';
@@ -18,6 +19,8 @@ const HAS_WEB_BUILD = existsSync(path.join(DIST_DIR, 'index.html'));
 
 /** Lets a CDN such as Cloudflare answer most feed requests from its edge. */
 const FEED_CACHE_CONTROL = 'public, max-age=5, s-maxage=10, stale-while-revalidate=15';
+/** A road path is named by a hash of its points, so a response can never go out of date. */
+const SHAPE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 function sendFeed(res: Response, body: unknown): void {
   res.set('Cache-Control', FEED_CACHE_CONTROL).json(body);
@@ -41,6 +44,18 @@ app.get('/api/trains', async (_req, res) => {
 
 app.get('/api/buses', async (_req, res) => {
   sendFeed(res, await getBuses());
+});
+
+app.get('/api/bus-shapes/:key', (req, res) => {
+  const points = getBusShape(req.params.key);
+  if (!points) {
+    // Just after a restart the shapes are still loading, and a client may ask for a key it was given
+    // before it. That key is probably still good, so it is told to ask again, not that it is gone.
+    if (hasBusShapes()) res.status(404).json({ error: `Unknown bus shape: ${req.params.key}` });
+    else res.status(503).json({ error: 'Bus shapes are still loading' });
+    return;
+  }
+  res.set('Cache-Control', SHAPE_CACHE_CONTROL).json({ points });
 });
 
 app.get('/api/flights', async (_req, res) => {
