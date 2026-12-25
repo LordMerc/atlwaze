@@ -9,12 +9,21 @@ import {
 import type { BusVehicle } from '../shared/types';
 import { evaluateStops, type ZoomStops } from './mapStyles';
 import {
+  advanceBus,
+  applyBusReport,
+  attachBusPath,
+  busRouteToStop,
+  createBusMotion,
+  settleBus,
+  type BusMotion,
+  type BusPath,
+  type BusReport,
+} from './busMotion';
+import { BusShapeStore } from './busShapes';
+import {
   bearingBetween,
   clamp,
-  dampFactor,
   haversineMeters,
-  lerp,
-  lerpAngle,
   normalizeBearing,
   offsetLngLat,
   type LngLatTuple,
@@ -56,46 +65,19 @@ const HEIGHT_TO_WIDTH = 1.15;
 const PICK_RADIUS_PX = 24;
 const MIN_HALO_RADIUS_PX = 17;
 const FADE_S = 0.45;
-
-/** Buses report about every 30 s; each hop is spread over the time it really took. */
-const DEFAULT_GLIDE_S = 12;
-const MIN_GLIDE_S = 6;
-const MAX_GLIDE_S = 36;
-/** Longer jumps are a vehicle being reassigned or a GPS fault, not driving. */
-const MAX_GLIDE_M = 3000;
-/** Hops shorter than this may be GPS drift, so they say nothing about where the bus points. */
-const MIN_TRAVEL_M = 25;
 /**
- * Dead reckoning past the last report, kept short because it runs straight ahead: any further and
- * buses would run red lights and miss corners. Below the minimum speed (~5 mph) they stay parked.
+ * Buses on screen follow their roads from this zoom in. Further out a block is a pixel or two wide,
+ * so the road paths are not worth downloading. The selected bus always follows its road.
  */
-const DEAD_RECKON_MIN_SPEED_MPS = 2.2;
-const DEAD_RECKON_MAX_S = 8;
-const DEAD_RECKON_MAX_M = 45;
-const DEAD_RECKON_SPEED_SCALE = 0.55;
+const FOLLOW_ROADS_ZOOM = 11.5;
 
 const DEG = Math.PI / 180;
 const UP = new THREE.Vector3(0, 0, 1);
 const WHITE = new THREE.Color('#ffffff');
 const CYAN = new THREE.Color('#22d3ee');
 
-interface BusState {
+interface BusState extends BusMotion {
   id: string;
-  /** Displayed pose. */
-  lng: number;
-  lat: number;
-  bearing: number;
-  /** The current hop, from where the bus was shown to where it last reported. */
-  from: LngLatTuple;
-  target: LngLatTuple;
-  glideStart: number;
-  glideDuration: number;
-  /** Direction of the current hop; null when it is too short to tell. */
-  travelBearing: number | null;
-  /** null when the feed has no heading for this bus. */
-  reportedBearing: number | null;
-  speedMps: number;
-  reportedAt: number;
   reportKey: string;
   /** 0..1 scale used to ease buses in and out. */
   presence: number;
@@ -115,61 +97,6 @@ function busScaleAt(zoom: number, latitude: number): BusScale {
     length: Math.max(REAL_BUS_LENGTH_M, evaluateStops(BUS_LENGTH_PX, zoom) * metersPerPixel),
     width: Math.max(REAL_BUS_WIDTH_M, evaluateStops(BUS_WIDTH_PX, zoom) * metersPerPixel),
   };
-}
-
-/** Puts a bus exactly where, and facing the way, it last reported. */
-function settle(state: BusState): void {
-  [state.lng, state.lat] = state.target;
-  state.bearing = state.reportedBearing ?? state.travelBearing ?? state.bearing;
-  state.glideDuration = 0;
-}
-
-/** Moves the displayed pose one frame. Returns false once the bus has come to rest. */
-function advance(state: BusState, now: number, dt: number): boolean {
-  const progress =
-    state.glideDuration > 0 ? clamp((now - state.glideStart) / state.glideDuration, 0, 1) : 1;
-  let goalLng = lerp(state.from[0], state.target[0], progress);
-  let goalLat = lerp(state.from[1], state.target[1], progress);
-
-  // Short-horizon dead-reckoning after arriving at the last GPS ping so moving buses
-  // don't freeze for 30 seconds between MARTA GTFS-RT broadcasts.
-  let deadReckoning = false;
-  if (
-    progress >= 1 &&
-    state.speedMps >= DEAD_RECKON_MIN_SPEED_MPS &&
-    state.reportedBearing !== null
-  ) {
-    const sinceArrival = Math.max(0, now - (state.glideStart + state.glideDuration));
-    // Smooth asymptotic ease-out so the bus creeps forward naturally and gently slows if a ping is late.
-    const drTime = DEAD_RECKON_MAX_S * (1 - Math.exp(-sinceArrival / DEAD_RECKON_MAX_S));
-    const drDist = Math.min(state.speedMps * DEAD_RECKON_SPEED_SCALE * drTime, DEAD_RECKON_MAX_M);
-    if (drDist > 0.2) {
-      [goalLng, goalLat] = offsetLngLat(state.target[0], state.target[1], state.reportedBearing, drDist);
-      deadReckoning = sinceArrival < DEAD_RECKON_MAX_S * 3;
-    }
-  }
-
-  // The goal moves at a steady speed; damping towards it rounds off the starts and stops.
-  const follow = dampFactor(2.2, dt);
-  state.lng = lerp(state.lng, goalLng, follow);
-  state.lat = lerp(state.lat, goalLat, follow);
-
-  // Face the way the bus moves during a hop. Once it arrives, the reported bearing is that of the
-  // road it is on, which is also the direction dead reckoning takes.
-  const remaining = haversineMeters([state.lng, state.lat], [goalLng, goalLat]);
-  const heading =
-    (progress < 1
-      ? (state.travelBearing ?? state.reportedBearing)
-      : (state.reportedBearing ?? state.travelBearing)) ?? state.bearing;
-  state.bearing = lerpAngle(state.bearing, heading, dampFactor(2.5, dt));
-
-  const turn = Math.abs(normalizeBearing(heading - state.bearing + 180) - 180);
-  if (progress < 1 || deadReckoning || remaining > 0.2 || turn > 0.2) return true;
-  // Rest at the goal, not the target, or a dead-reckoned bus would jump back to its last report.
-  state.lng = goalLng;
-  state.lat = goalLat;
-  state.bearing = heading;
-  return false;
 }
 
 // --- Geometry -------------------------------------------------------------------------------
@@ -541,6 +468,7 @@ export class BusLayer3D implements CustomLayerInterface {
   private map: MapLibreMap | null = null;
   private gpu: BusScene | null = null;
   private readonly states = new Map<string, BusState>();
+  private readonly shapes = new BusShapeStore((key, path) => this.onShapeLoaded(key, path));
   private showBuses = false;
   private selectedBusId: string | null = null;
   /** 0 while the animation loop is paused. */
@@ -578,33 +506,37 @@ export class BusLayer3D implements CustomLayerInterface {
       seen.add(bus.id);
 
       const target: LngLatTuple = [bus.lng, bus.lat];
-      // The feed sends exactly 0 when a bus has no heading. If so, orient toward its nextStop if nearby.
-      let reportedBearing =
+      // The feed sends exactly 0 when a bus has no heading. It then points at its next stop, if
+      // that is near; such a guess turns the bus but is never driven along.
+      let bearing =
         Number.isFinite(bus.bearing) && bus.bearing !== 0 ? normalizeBearing(bus.bearing) : null;
-      if (reportedBearing === null && bus.nextStop) {
+      const bearingIsMeasured = bearing !== null;
+      if (bearing === null && bus.nextStop) {
         const toStopDist = haversineMeters(target, [bus.nextStop.lng, bus.nextStop.lat]);
         if (toStopDist > 15 && toStopDist < 2000) {
-          reportedBearing = bearingBetween(target, [bus.nextStop.lng, bus.nextStop.lat]);
+          bearing = bearingBetween(target, [bus.nextStop.lng, bus.nextStop.lat]);
         }
       }
-      const reportedAt = Date.parse(bus.updatedAt) / 1000;
-      const reportKey = [bus.updatedAt, bus.lng, bus.lat, bus.bearing].join('|');
+      const onRoad = typeof bus.shapeKey === 'string' && Number.isFinite(bus.shapePos);
+      const report: BusReport = {
+        lng: bus.lng,
+        lat: bus.lat,
+        bearing,
+        bearingIsMeasured,
+        speedMps: bus.speedMps,
+        reportedAt: Date.parse(bus.updatedAt) / 1000,
+        shapeKey: onRoad ? bus.shapeKey! : null,
+        shapePos: onRoad ? bus.shapePos! : null,
+      };
+      if (report.shapeKey && bus.id === selectedBusId) this.shapes.request(report.shapeKey, true);
+      const path = this.shapes.get(report.shapeKey);
+      const reportKey = [bus.updatedAt, bus.lng, bus.lat, bus.bearing, bus.shapeKey].join('|');
       const state = this.states.get(bus.id);
 
       if (!state) {
         this.states.set(bus.id, {
+          ...createBusMotion(report, path, now),
           id: bus.id,
-          lng: bus.lng,
-          lat: bus.lat,
-          bearing: reportedBearing ?? 0,
-          from: target,
-          target,
-          glideStart: now,
-          glideDuration: 0,
-          travelBearing: null,
-          reportedBearing,
-          speedMps: Number.isFinite(bus.speedMps) ? Math.max(0, bus.speedMps) : 0,
-          reportedAt,
           reportKey,
           presence: 0,
           leaving: false,
@@ -615,28 +547,24 @@ export class BusLayer3D implements CustomLayerInterface {
       state.leaving = false;
       // The same report again (another bus was selected, say) must not restart the glide.
       if (state.reportKey === reportKey) continue;
-
-      const from: LngLatTuple = [state.lng, state.lat];
-      const hop = haversineMeters(from, target);
-      const elapsed = reportedAt - state.reportedAt;
-      state.from = from;
-      state.target = target;
-      state.glideStart = now;
-      state.glideDuration = clamp(
-        elapsed > 0 ? elapsed : DEFAULT_GLIDE_S,
-        MIN_GLIDE_S,
-        MAX_GLIDE_S,
-      );
-      state.travelBearing = hop > MIN_TRAVEL_M ? bearingBetween(from, target) : null;
-      state.reportedBearing = reportedBearing;
-      state.speedMps = Number.isFinite(bus.speedMps) ? Math.max(0, bus.speedMps) : 0;
-      state.reportedAt = reportedAt;
       state.reportKey = reportKey;
-      if (hop > MAX_GLIDE_M) settle(state);
+      applyBusReport(state, report, path, now);
     }
 
     for (const state of this.states.values()) {
       if (!seen.has(state.id)) state.leaving = true;
+    }
+    // A bus selected between reports still needs its road.
+    const selectedShape = selectedBusId ? this.states.get(selectedBusId)?.shapeKey : null;
+    if (selectedShape) this.shapes.request(selectedShape, true);
+    this.wake();
+  }
+
+  /** A road path arrived: buses that were waiting for it move onto it. */
+  private onShapeLoaded(key: string, path: BusPath): void {
+    const now = performance.now() / 1000;
+    for (const state of this.states.values()) {
+      if (state.shapeKey === key) attachBusPath(state, path, now);
     }
     this.wake();
   }
@@ -647,6 +575,16 @@ export class BusLayer3D implements CustomLayerInterface {
     const state = this.states.get(busId);
     if (!this.map || !this.showBuses || !state || state.leaving) return null;
     return { lng: state.lng, lat: state.lat, bearing: state.bearing };
+  }
+
+  /**
+   * The road from a bus to a stop ahead of it, starting at the bus. null when the bus is not
+   * following a road, or the stop is not on the road ahead.
+   */
+  getBusRouteToStop(busId: string, stop: LngLatTuple): LngLatTuple[] | null {
+    const state = this.states.get(busId);
+    if (!this.map || !this.showBuses || !state || state.leaving) return null;
+    return busRouteToStop(state, stop);
   }
 
   /** Nearest visible bus within ~24px of a screen point, with its distance in pixels. */
@@ -713,8 +651,8 @@ export class BusLayer3D implements CustomLayerInterface {
     for (const state of this.states.values()) {
       const shown = !state.leaving && this.showBuses;
       // An unseen bus, or one returning from a background tab, has no motion to preserve.
-      if (dt > 2 || state.presence === 0) settle(state);
-      else if (advance(state, now, dt)) animating = true;
+      if (dt > 2 || state.presence === 0) settleBus(state);
+      else if (advanceBus(state, now, dt)) animating = true;
 
       state.presence = clamp(state.presence + (shown ? dt : -dt) / FADE_S, 0, 1);
       if (state.presence !== (shown ? 1 : 0)) animating = true;
@@ -758,6 +696,7 @@ export class BusLayer3D implements CustomLayerInterface {
     this.gpu?.dispose();
     this.gpu = null;
     this.states.clear();
+    this.shapes.cancelQueued();
   }
 
   render(
@@ -797,7 +736,13 @@ export class BusLayer3D implements CustomLayerInterface {
     camera.matrixWorld.copy(this.eyeTranslation);
     camera.matrixWorldInverse.copy(this.eyeTranslation).invert();
 
-    this.fillInstances(gpu, this.currentScale(map), origin, unitsPerMeter);
+    this.fillInstances(
+      gpu,
+      this.currentScale(map),
+      origin,
+      unitsPerMeter,
+      map.getZoom() >= FOLLOW_ROADS_ZOOM,
+    );
 
     renderer.resetState();
     renderer.render(scene, camera);
@@ -808,6 +753,7 @@ export class BusLayer3D implements CustomLayerInterface {
     scale: BusScale,
     origin: MercatorCoordinate,
     unitsPerMeter: number,
+    followRoads: boolean,
   ): void {
     const seconds = performance.now() / 1000;
     const place = (
@@ -848,6 +794,7 @@ export class BusLayer3D implements CustomLayerInterface {
           continue;
         }
       }
+      if (followRoads && state.shapeKey) this.shapes.request(state.shapeKey);
       // Ease-out, so buses settle into size instead of popping.
       const presence = 1 - (1 - state.presence) ** 3;
       const width = scale.width * presence;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createInflateRaw, inflateRawSync } from 'node:zlib';
 
 const GTFS_URL = 'https://itsmarta.com/google_transit_feed/google_transit.zip';
@@ -203,10 +204,68 @@ async function parseTripStops(zip: Buffer): Promise<Map<string, string[]>> {
  * That is the feed's own precision; a Float32Array is the same size but rounds Atlanta's longitudes
  * to steps of 0.7 m, enough to skew the direction of short segments.
  */
-type Shape = Int32Array;
+type ShapePoints = Int32Array;
 const MICRODEGREES = 1e6;
+const METERS_PER_DEGREE = 111_195;
+const DEG = Math.PI / 180;
+/** Points that bend the path by less than this are dropped: well inside a lane, and a third the data. */
+const SIMPLIFY_TOLERANCE_M = 1;
 
-async function parseShapes(zip: Buffer): Promise<Map<string, Shape>> {
+interface RouteShape {
+  /** Names these exact points, so the map can keep a path for as long as it likes. */
+  key: string;
+  points: ShapePoints;
+}
+
+/**
+ * Drops repeated points, which have no direction, and points that sit on the line between their
+ * neighbours (Douglas-Peucker). Buses are snapped to what is left, and the map draws the same points.
+ */
+function simplifyShape(points: ShapePoints): ShapePoints {
+  const count = points.length / 2;
+  if (count < 3) return points;
+  const metersPerLng = METERS_PER_DEGREE * Math.cos((points[1] / MICRODEGREES) * DEG);
+  const x = (i: number) => (points[i * 2] / MICRODEGREES) * metersPerLng;
+  const y = (i: number) => (points[i * 2 + 1] / MICRODEGREES) * METERS_PER_DEGREE;
+
+  const keep = new Uint8Array(count);
+  keep[0] = keep[count - 1] = 1;
+  const pending: [first: number, last: number][] = [[0, count - 1]];
+  for (let span = pending.pop(); span; span = pending.pop()) {
+    const [first, last] = span;
+    const runX = x(last) - x(first);
+    const runY = y(last) - y(first);
+    const lengthSq = runX * runX + runY * runY;
+    let farthest = -1;
+    let farthestSq = SIMPLIFY_TOLERANCE_M ** 2;
+    for (let i = first + 1; i < last; i++) {
+      const offX = x(i) - x(first);
+      const offY = y(i) - y(first);
+      // A path that returns to where it began has no line to measure from, only that point.
+      const t = lengthSq > 0 ? Math.min(1, Math.max(0, (offX * runX + offY * runY) / lengthSq)) : 0;
+      const distanceSq = (offX - runX * t) ** 2 + (offY - runY * t) ** 2;
+      if (distanceSq > farthestSq) {
+        farthest = i;
+        farthestSq = distanceSq;
+      }
+    }
+    if (farthest < 0) continue;
+    keep[farthest] = 1;
+    pending.push([first, farthest], [farthest, last]);
+  }
+
+  const kept: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const lng = points[i * 2];
+    const lat = points[i * 2 + 1];
+    const repeated =
+      kept.length > 0 && kept[kept.length - 2] === lng && kept[kept.length - 1] === lat;
+    if (keep[i] && !repeated) kept.push(lng, lat);
+  }
+  return Int32Array.from(kept);
+}
+
+async function parseShapes(zip: Buffer): Promise<Map<string, RouteShape>> {
   const rows = new Map<string, { sequence: number; lng: number; lat: number }[]>();
   const columns = ['shape_id', 'shape_pt_lon', 'shape_pt_lat', 'shape_pt_sequence'];
   await streamCsv(zip, 'shapes.txt', columns, ([shapeId, lngText, latText, sequence]) => {
@@ -218,24 +277,27 @@ async function parseShapes(zip: Buffer): Promise<Map<string, Shape>> {
     points.push({ sequence: Number(sequence), lng, lat });
   });
 
-  const shapes = new Map<string, Shape>();
-  for (const [shapeId, points] of rows) {
-    points.sort((a, b) => a.sequence - b.sequence);
-    const shape = new Int32Array(points.length * 2);
-    points.forEach(({ lng, lat }, i) => {
-      shape[i * 2] = Math.round(lng * MICRODEGREES);
-      shape[i * 2 + 1] = Math.round(lat * MICRODEGREES);
+  const shapes = new Map<string, RouteShape>();
+  for (const [shapeId, rowPoints] of rows) {
+    rowPoints.sort((a, b) => a.sequence - b.sequence);
+    const raw = new Int32Array(rowPoints.length * 2);
+    rowPoints.forEach(({ lng, lat }, i) => {
+      raw[i * 2] = Math.round(lng * MICRODEGREES);
+      raw[i * 2 + 1] = Math.round(lat * MICRODEGREES);
     });
-    shapes.set(shapeId, shape);
+    const points = simplifyShape(raw);
+    const bytes = new Uint8Array(points.buffer, points.byteOffset, points.byteLength);
+    const key = createHash('sha1').update(bytes).digest('hex').slice(0, 16);
+    shapes.set(shapeId, { key, points });
   }
   if (shapes.size === 0) throw new Error('shapes.txt lists no shapes');
   return shapes;
 }
 
 /** Maps each trip straight to its shape. The few hundred shapes are shared by all 60,000 trips. */
-async function parseTripShapes(zip: Buffer): Promise<Map<string, Shape>> {
+async function parseTripShapes(zip: Buffer): Promise<Map<string, RouteShape>> {
   const shapes = await parseShapes(zip);
-  const trips = new Map<string, Shape>();
+  const trips = new Map<string, RouteShape>();
   await streamCsv(zip, 'trips.txt', ['trip_id', 'shape_id'], ([tripId, shapeId]) => {
     const shape = shapes.get(shapeId);
     if (tripId && shape) trips.set(tripId, shape);
@@ -245,7 +307,8 @@ async function parseTripShapes(zip: Buffer): Promise<Map<string, Shape>> {
 
 let stops = new Map<string, BusStop>();
 let tripStops = new Map<string, string[]>();
-let tripShapes = new Map<string, Shape>();
+let tripShapes = new Map<string, RouteShape>();
+let shapesByKey = new Map<string, RouteShape>();
 let loading: Promise<void> | undefined;
 let nextLoadAt = 0;
 let failures = 0;
@@ -260,7 +323,11 @@ async function load(): Promise<void> {
     stops = newStops;
     tripStops = newTripStops;
     // Last, so that a problem with the shapes does not cost riders their stops.
-    tripShapes = await parseTripShapes(zip);
+    const newTripShapes = await parseTripShapes(zip);
+    const newShapesByKey = new Map<string, RouteShape>();
+    for (const shape of newTripShapes.values()) newShapesByKey.set(shape.key, shape);
+    tripShapes = newTripShapes;
+    shapesByKey = newShapesByKey;
     failures = 0;
     nextLoadAt = Date.now() + REFRESH_MS;
   } catch (error) {
@@ -305,8 +372,10 @@ const MAX_SNAP_M = 65;
  * passes this close to the nearest, the one that agrees with the reported heading wins.
  */
 const SAME_ROAD_M = 15;
-const METERS_PER_DEGREE = 111_195;
-const DEG = Math.PI / 180;
+/** cos(120 degrees): a heading this far from the road's direction means the bus is driving against it. */
+const AGAINST_SHAPE_COS = -0.5;
+/** The heading of a bus slower than this is left over from when it last moved, and proves nothing. */
+const MIN_HEADING_SPEED_MPS = 1;
 
 export interface SnappedPosition {
   lat: number;
@@ -314,10 +383,14 @@ export interface SnappedPosition {
   /** Degrees clockwise from north. A snapped bus heading due north gets 360, as 0 means unknown. */
   bearing: number;
   snapped: boolean;
+  /** The road path the bus was moved onto, for `getBusShape`. */
+  shapeKey?: string;
+  /** Where on that path: the index of the point behind the bus plus the fraction of the way to the next. */
+  shapePos?: number;
 }
 
 /**
- * Moves a bus onto the road its trip follows, facing the way the trip drives it. Positions are
+ * Moves a bus onto the road its trip follows, facing the way it drives along it. Positions are
  * returned unchanged when the trip has no shape, or the shapes have not loaded yet.
  */
 export function snapBusToRoad(
@@ -325,16 +398,18 @@ export function snapBusToRoad(
   lat: number,
   lng: number,
   reportedBearing: number,
+  speedMps: number,
 ): SnappedPosition {
   const unsnapped = { lat, lng, bearing: reportedBearing, snapped: false };
   const shape = tripShapes.get(tripId);
   if (!shape) return unsnapped;
+  const { points } = shape;
 
   // Work in meters east and north of the bus, which puts the bus at the origin.
   const metersPerLat = METERS_PER_DEGREE;
   const metersPerLng = METERS_PER_DEGREE * Math.cos(lat * DEG);
-  const eastOf = (i: number) => (shape[i] / MICRODEGREES - lng) * metersPerLng;
-  const northOf = (i: number) => (shape[i + 1] / MICRODEGREES - lat) * metersPerLat;
+  const eastOf = (i: number) => (points[i] / MICRODEGREES - lng) * metersPerLng;
+  const northOf = (i: number) => (points[i + 1] / MICRODEGREES - lat) * metersPerLat;
 
   const hasHeading = Number.isFinite(reportedBearing) && reportedBearing !== 0;
   const headingEast = Math.sin(reportedBearing * DEG);
@@ -344,12 +419,13 @@ export function snapBusToRoad(
     distance: number;
     east: number;
     north: number;
-    /** Index of the segment's first point. */
+    /** Index of the segment's first point, and how far along the segment the bus is (0..1). */
     segment: number;
+    t: number;
   }
   let nearest: Match | undefined;
   let nearestAligned: Match | undefined;
-  for (let i = 0; i + 3 < shape.length; i += 2) {
+  for (let i = 0; i + 3 < points.length; i += 2) {
     const startEast = eastOf(i);
     const startNorth = northOf(i);
     const runEast = eastOf(i + 2) - startEast;
@@ -365,25 +441,52 @@ export function snapBusToRoad(
     if (distance > MAX_SNAP_M) continue;
 
     if (!nearest || distance < nearest.distance) {
-      nearest = { distance, east, north, segment: i };
+      nearest = { distance, east, north, segment: i, t };
     }
     const aligned = hasHeading && runEast * headingEast + runNorth * headingNorth > 0;
     if (aligned && (!nearestAligned || distance < nearestAligned.distance)) {
-      nearestAligned = { distance, east, north, segment: i };
+      nearestAligned = { distance, east, north, segment: i, t };
     }
   }
   if (!nearest) return unsnapped;
 
-  const { east, north, segment } =
+  const { east, north, segment, t } =
     nearestAligned && nearestAligned.distance <= nearest.distance + SAME_ROAD_M
       ? nearestAligned
       : nearest;
-  const bearing =
-    Math.atan2(eastOf(segment + 2) - eastOf(segment), northOf(segment + 2) - northOf(segment)) / DEG;
+  const runEast = eastOf(segment + 2) - eastOf(segment);
+  const runNorth = northOf(segment + 2) - northOf(segment);
+  // A bus heading back the way its trip came (deadheading, or logged on to the wrong trip) keeps to
+  // the road but faces the way it is really going.
+  const againstShape =
+    hasHeading &&
+    speedMps >= MIN_HEADING_SPEED_MPS &&
+    runEast * headingEast + runNorth * headingNorth <
+      AGAINST_SHAPE_COS * Math.hypot(runEast, runNorth);
+  const bearing = Math.atan2(runEast, runNorth) / DEG + (againstShape ? 180 : 0);
   return {
     lat: lat + north / metersPerLat,
     lng: lng + east / metersPerLng,
     bearing: bearing > 0 ? bearing : bearing + 360,
     snapped: true,
+    shapeKey: shape.key,
+    shapePos: Math.round((segment / 2 + t) * 1e4) / 1e4,
   };
+}
+
+/**
+ * The points of a road path as [lng, lat, dLng, dLat, ...] in millionths of a degree: the first point,
+ * then each point's step from the one before. Undefined for a key from an older timetable.
+ */
+/** False until the first download has been parsed. Until then no key is known, old ones included. */
+export function hasBusShapes(): boolean {
+  return shapesByKey.size > 0;
+}
+
+export function getBusShape(key: string): number[] | undefined {
+  const points = shapesByKey.get(key)?.points;
+  if (!points) return undefined;
+  const encoded = Array.from(points);
+  for (let i = encoded.length - 1; i >= 2; i--) encoded[i] -= encoded[i - 2];
+  return encoded;
 }

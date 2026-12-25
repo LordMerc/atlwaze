@@ -1715,6 +1715,14 @@ export function AtlantaMap(props: AtlantaMapProps) {
       const pose = busLayerRef.current?.getInterpolatedBusPosition(selectedBus.id);
       const startLng = pose?.lng ?? selectedBus.lng;
       const startLat = pose?.lat ?? selectedBus.lat;
+      // Along the road when the bus is following one; otherwise straight to the stop.
+      const route = busLayerRef.current?.getBusRouteToStop(selectedBus.id, [
+        nextStop.lng,
+        nextStop.lat,
+      ]) ?? [
+        [startLng, startLat],
+        [nextStop.lng, nextStop.lat],
+      ];
       const etaText =
         nextStop.etaSeconds === undefined
           ? ''
@@ -1726,13 +1734,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
         features: [
           {
             type: 'Feature',
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [startLng, startLat],
-                [nextStop.lng, nextStop.lat],
-              ],
-            },
+            geometry: { type: 'LineString', coordinates: route },
             properties: {},
           },
           {

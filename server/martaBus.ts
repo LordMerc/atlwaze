@@ -202,7 +202,13 @@ async function fetchLiveBuses(): Promise<BusVehicle[]> {
     const id = vehicle?.id || entity.id;
     const routeId = trip?.routeId ?? '';
     const tripId = trip?.tripId ?? '';
-    const { lat, lng, bearing } = snapBusToRoad(tripId, latitude, longitude, position.bearing ?? 0);
+    const { lat, lng, bearing, shapeKey, shapePos } = snapBusToRoad(
+      tripId,
+      latitude,
+      longitude,
+      position.bearing ?? 0,
+      position.speed ?? 0,
+    );
     const nextStop = findNextStop(tripId, id);
     buses.push({
       id,
@@ -215,6 +221,8 @@ async function fetchLiveBuses(): Promise<BusVehicle[]> {
       isRealtime: true,
       updatedAt: new Date(reportedAt ? reportedAt * 1000 : Date.now()).toISOString(),
       nextStop: nextStop ? sanitizeNextStop(lat, lng, nextStop) : undefined,
+      shapeKey,
+      shapePos,
     });
   }
   return buses;

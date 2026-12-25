@@ -87,6 +87,15 @@ export interface BusVehicle {
   isRealtime: boolean;
   updatedAt: string;
   nextStop?: BusNextStop;
+  /** The road path the bus is on, served by /api/bus-shapes/:shapeKey. Absent when it is off its route. */
+  shapeKey?: string;
+  /** Where on that path: the index of the point behind the bus plus the fraction of the way to the next. */
+  shapePos?: number;
+}
+
+/** [lng, lat, dLng, dLat, ...] in millionths of a degree: the first point, then each step from the last. */
+export interface BusShapeResponse {
+  points: number[];
 }
 
 export interface TrainsApiResponse {
