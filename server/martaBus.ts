@@ -13,6 +13,9 @@ const TIMEOUT_MS = 6_000;
 const STALE_AFTER_S = 10 * 60;
 /** A bus still counts as heading to a stop this long after its predicted arrival. */
 const ARRIVAL_GRACE_S = 30;
+/** Beyond this straight-line distance a bus is given at least a minute, however soon the feed says. */
+const NEAR_STOP_M = 320;
+const MIN_FAR_ETA_S = 60;
 /** How far off a prediction may be before it is dropped: a fixed allowance plus highway speed. */
 const MAX_STOP_ERROR_M = 2_000;
 const MAX_BUS_SPEED_MPS = 30;
@@ -99,8 +102,8 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
 
 /**
  * The feed sometimes predicts an arrival within seconds for a bus that is miles away, mostly when the
- * bus is still on a trip the feed considers over. Also floors ETA by physical distance so a bus 1 km
- * away never falsely reads "Arriving".
+ * bus is still on a trip the feed considers over. Also floors ETA by physical distance, so a bus well
+ * short of its stop is not said to be seconds away.
  */
 function sanitizeNextStop(lat: number, lng: number, stop: BusNextStop): BusNextStop | undefined {
   const distM = distanceMeters(lat, lng, stop.lat, stop.lng);
@@ -109,8 +112,8 @@ function sanitizeNextStop(lat: number, lng: number, stop: BusNextStop): BusNextS
   if (eta !== undefined) {
     if (eta <= 30 && distM > 900) return undefined;
     if (distM > 1_000 + eta * MAX_BUS_SPEED_MPS) return undefined;
-    // Never say "Arriving" (<= 45s) when the bus is still more than 320m away from the stop.
-    const physicalMinEta = distM > 320 ? Math.round(distM / 10) : 0;
+    const physicalMinEta =
+      distM > NEAR_STOP_M ? Math.max(MIN_FAR_ETA_S, Math.round(distM / 10)) : 0;
     if (eta < physicalMinEta) {
       return {
         ...stop,

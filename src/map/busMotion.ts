@@ -605,6 +605,12 @@ export function advanceBus(motion: BusMotion, now: number, dt: number): boolean 
     : advanceStraight(motion, now, dt);
 }
 
+/** Meters from the displayed bus to a stop: along the road when it is following one, else straight. */
+export function busMetersToStop(motion: BusMotion, stop: LngLatTuple): number {
+  const route = busRouteToStop(motion, stop) ?? [[motion.lng, motion.lat], stop];
+  return cumulativeLengths(route)[route.length - 1];
+}
+
 /**
  * The road from the displayed bus to a stop ahead of it, ending at the stop. null when the bus is
  * not on a path, or the stop is not on the stretch ahead.

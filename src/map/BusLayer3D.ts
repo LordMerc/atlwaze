@@ -12,6 +12,7 @@ import {
   advanceBus,
   applyBusReport,
   attachBusPath,
+  busMetersToStop,
   busRouteToStop,
   createBusMotion,
   settleBus,
@@ -594,6 +595,13 @@ export class BusLayer3D implements CustomLayerInterface {
     const state = this.states.get(busId);
     if (!this.map || !this.showBuses || !state || state.leaving) return null;
     return busRouteToStop(state, stop);
+  }
+
+  /** Meters left from where a bus is drawn to a stop. null when the bus is not drawn. */
+  getBusMetersToStop(busId: string, stop: LngLatTuple): number | null {
+    const state = this.states.get(busId);
+    if (!this.map || !this.showBuses || !state || state.leaving) return null;
+    return busMetersToStop(state, stop);
   }
 
   /** Nearest visible bus within ~24px of a screen point, with its distance in pixels. */

@@ -1,5 +1,5 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   AttributionControl,
   LngLat,
@@ -33,6 +33,7 @@ import type {
   TrainVehicle,
   TransitLineId,
 } from '../shared/types';
+import { busEtaSeconds, formatBusEta } from '../shared/busEta';
 import { CAMERA_BOUNDS } from '../shared/metro';
 import { BusLayer3D } from './BusLayer3D';
 import { attachCameraRig } from './cameraRig';
@@ -87,6 +88,8 @@ export interface AtlantaMapProps {
   /** Ignored while a train is being followed. */
   followBusId?: string | null;
   onSelectBus?: (busId: string | null) => void;
+  /** Set to the bus layer while the map is up, for asking where buses are drawn. */
+  busLayerRef?: RefObject<BusLayer3D | null>;
   selectedFlightId?: string | null;
   /** Ignored while a train or bus is being followed. */
   followFlightId?: string | null;
@@ -1593,6 +1596,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
       streetcarLayerRef.current = streetcarLayer;
       planeLayerRef.current = planeLayer;
       busLayerRef.current = busLayer;
+      if (propsRef.current.busLayerRef) propsRef.current.busLayerRef.current = busLayer;
       trainLayerRef.current = trainLayer;
 
       map.on('click', (event: MapMouseEvent) => {
@@ -1658,6 +1662,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
       streetcarLayerRef.current = null;
       planeLayerRef.current = null;
       busLayerRef.current = null;
+      if (propsRef.current.busLayerRef) propsRef.current.busLayerRef.current = null;
       trainLayerRef.current = null;
       setReady(false);
     };
@@ -1759,40 +1764,38 @@ export function AtlantaMap(props: AtlantaMapProps) {
       showBuses && selectedBusId ? buses.find((b) => b.id === selectedBusId) : undefined;
     if (selectedBus?.nextStop) {
       nextStopEmptyRef.current = false;
-      const nextStop = selectedBus.nextStop;
-      const pose = busLayerRef.current?.getInterpolatedBusPosition(selectedBus.id);
-      const startLng = pose?.lng ?? selectedBus.lng;
-      const startLat = pose?.lat ?? selectedBus.lat;
-      // Along the road when the bus is following one; otherwise straight to the stop.
-      const route = busLayerRef.current?.getBusRouteToStop(selectedBus.id, [
-        nextStop.lng,
-        nextStop.lat,
-      ]) ?? [
-        [startLng, startLat],
-        [nextStop.lng, nextStop.lat],
-      ];
-      const etaText =
-        nextStop.etaSeconds === undefined
-          ? ''
-          : nextStop.etaSeconds <= 45
-            ? ' · Arriving'
-            : ` · ${Math.round(nextStop.etaSeconds / 60)} min`;
-      setSourceData(map, SOURCE.busNextStop, {
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: route },
-            properties: {},
-          },
-          {
-            type: 'Feature',
-            geometry: { type: 'Point', coordinates: [nextStop.lng, nextStop.lat] },
-            properties: { label: `NEXT STOP · ${nextStop.name}${etaText}` },
-          },
-        ],
-      });
-      return;
+      const { nextStop } = selectedBus;
+      const stop: [number, number] = [nextStop.lng, nextStop.lat];
+      const draw = () => {
+        const layer = busLayerRef.current;
+        const pose = layer?.getInterpolatedBusPosition(selectedBus.id) ?? selectedBus;
+        const start: [number, number] = [pose.lng, pose.lat];
+        // Along the road when the bus is following one; otherwise straight to the stop.
+        const route = layer?.getBusRouteToStop(selectedBus.id, stop) ?? [start, stop];
+        const meters =
+          layer?.getBusMetersToStop(selectedBus.id, stop) ?? haversineMeters(start, stop);
+        const eta = busEtaSeconds(nextStop, Date.now());
+        const etaText = eta === undefined ? '' : ` · ${formatBusEta(eta, meters)}`;
+        setSourceData(map, SOURCE.busNextStop, {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: route },
+              properties: {},
+            },
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: stop },
+              properties: { label: `NEXT STOP · ${nextStop.name}${etaText}` },
+            },
+          ],
+        });
+      };
+      draw();
+      // The bus keeps moving between reports, so its line and the wording follow it.
+      const timer = window.setInterval(draw, 1_000);
+      return () => window.clearInterval(timer);
     }
 
     const selectedTrain = selectedTrainId ? trains.find((t) => t.id === selectedTrainId) : undefined;

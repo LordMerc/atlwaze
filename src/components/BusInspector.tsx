@@ -1,6 +1,7 @@
 import { BusFront, MapPin } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { describeFeedWait, useNow, type FeedReach } from '../hooks/useTransitFeed';
+import { busEtaSeconds, formatBusEta } from '../shared/busEta';
 import type { BusNextStop, BusVehicle, CardinalDirection } from '../shared/types';
 import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
@@ -26,13 +27,23 @@ interface BusInspectorProps {
   /** Null when the selected bus has dropped out of the feed. */
   bus: BusVehicle | null;
   feedReach: FeedReach;
+  /** Meters from where the map draws the bus to its next stop. */
+  metersToNextStop: (bus: BusVehicle) => number;
   isFollowing: boolean;
   onToggleFollow: () => void;
   onClose: () => void;
 }
 
 /** Mount with `key={busId}`, so the remembered fleet number never outlives its bus. */
-export function BusInspector({ busId, bus, feedReach, isFollowing, onToggleFollow, onClose }: BusInspectorProps) {
+export function BusInspector({
+  busId,
+  bus,
+  feedReach,
+  metersToNextStop,
+  isFollowing,
+  onToggleFollow,
+  onClose,
+}: BusInspectorProps) {
   // Feed ids differ from the fleet number painted on the bus. Remember the number for when the bus drops out.
   // A shared link can name a bus that was never seen here, which leaves the number unknown.
   const [fleetNumber, setFleetNumber] = useState(bus?.label ?? null);
@@ -103,7 +114,9 @@ export function BusInspector({ busId, bus, feedReach, isFollowing, onToggleFollo
           Bus #{bus.label}
         </h2>
 
-        {bus.nextStop && <NextStopCard stop={bus.nextStop} />}
+        {bus.nextStop && (
+          <NextStopCard stop={bus.nextStop} getMeters={() => metersToNextStop(bus)} />
+        )}
 
         <div ref={moreRef} className={`md:block ${showMore ? 'block' : 'hidden'}`}>
           <dl className="mt-3 grid grid-cols-2 gap-4 md:mt-5">
@@ -138,11 +151,7 @@ export function BusInspector({ busId, bus, feedReach, isFollowing, onToggleFollo
   );
 }
 
-function formatStopEta(etaSeconds: number): string {
-  return etaSeconds <= 45 ? 'Arriving' : `${Math.round(etaSeconds / 60)} min`;
-}
-
-function NextStopCard({ stop }: { stop: BusNextStop }) {
+function NextStopCard({ stop, getMeters }: { stop: BusNextStop; getMeters: () => number }) {
   return (
     <section aria-label="Next stop" className="mt-2.5 flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2 md:mt-5 md:p-3.5">
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-cyan-400/10 text-cyan-300">
@@ -155,11 +164,17 @@ function NextStopCard({ stop }: { stop: BusNextStop }) {
       </div>
       {stop.etaSeconds !== undefined && (
         <span className="shrink-0 whitespace-nowrap rounded-md bg-cyan-400/15 px-2 py-1.5 font-sign text-sm font-bold leading-none tabular-nums text-cyan-200">
-          {formatStopEta(stop.etaSeconds)}
+          <StopEta stop={stop} getMeters={getMeters} />
         </span>
       )}
     </section>
   );
+}
+
+/** Its own component, so that following the bus as it moves re-renders only this. */
+function StopEta({ stop, getMeters }: { stop: BusNextStop; getMeters: () => number }) {
+  const eta = busEtaSeconds(stop, useNow());
+  return eta === undefined ? null : formatBusEta(eta, getMeters());
 }
 
 /** Its own component, so the one-second clock re-renders only this line. */

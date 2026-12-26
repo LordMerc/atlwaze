@@ -13,10 +13,13 @@ import { TripPlanner } from './components/TripPlanner';
 import { LINES, STATIONS_BY_ID, findNextBoardingTrain, planMartaTrip } from './data';
 import { useTransitFeed } from './hooks/useTransitFeed';
 import { AtlantaMap } from './map/AtlantaMap';
+import type { BusLayer3D } from './map/BusLayer3D';
+import { haversineMeters } from './map/trackMath';
 import { getStreetcarSnapshotAt } from './map/StreetcarLayer3D';
 import { CAMERA_BOUNDS, isInBox } from './shared/metro';
 import { clearShareLink, parseShareLink } from './shareLink';
 import type {
+  BusVehicle,
   CameraPreset,
   MapThemeId,
   TrainArrivalPrediction,
@@ -398,6 +401,17 @@ export default function App() {
     [select, trains],
   );
 
+  const busLayerRef = useRef<BusLayer3D | null>(null);
+  /** From where the map draws the bus, or from its last report while it is not drawn. */
+  const metersToNextStop = useCallback((bus: BusVehicle): number => {
+    if (!bus.nextStop) return Infinity;
+    const stop: [number, number] = [bus.nextStop.lng, bus.nextStop.lat];
+    return (
+      busLayerRef.current?.getBusMetersToStop(bus.id, stop) ??
+      haversineMeters([bus.lng, bus.lat], stop)
+    );
+  }, []);
+
   const focusBus = useCallback(
     (busId: string) => {
       const bus = buses.find(({ id }) => id === busId);
@@ -608,6 +622,7 @@ export default function App() {
           onSelectTrain={handleMapSelectTrain}
           onSelectStation={handleMapSelectStation}
           onSelectBus={handleMapSelectBus}
+          busLayerRef={busLayerRef}
           onSelectFlight={handleMapSelectFlight}
           onSelectStreetcar={handleMapSelectStreetcar}
           userLocation={userLocation}
@@ -649,6 +664,7 @@ export default function App() {
           trip={plannedTrip}
           boardingTrain={boardingTrain}
           buses={buses}
+          metersToNextStop={metersToNextStop}
           lastUpdated={feed.lastUpdated}
           onChangeFrom={setTripFromId}
           onChangeTo={setTripToId}
@@ -679,6 +695,7 @@ export default function App() {
           busId={selectedBusId}
           bus={selectedBus}
           feedReach={feed.busReach}
+          metersToNextStop={metersToNextStop}
           isFollowing={isFollowing}
           onToggleFollow={() => setIsFollowing((following) => !following)}
           onClose={() => select(null)}
