@@ -32,6 +32,10 @@ const BUTTON_CLASS =
 interface CameraControlsProps {
   /** The "Following" pill is on screen, so the stack has to stay below it. */
   isFollowPillShown?: boolean;
+  /** A desktop panel is open on the right, so the stack steps left of it instead of hiding behind it. */
+  isRightPanelOpen?: boolean;
+  /** The planner is also open on the left, which leaves room between the two panels only on wider screens. */
+  isPlannerOpen?: boolean;
   locationStatus?: 'idle' | 'locating' | 'active' | 'error';
   onLocateUser?: () => void;
   onCommand: (type: CameraCommandType) => void;
@@ -39,6 +43,8 @@ interface CameraControlsProps {
 
 export function CameraControls({
   isFollowPillShown = false,
+  isRightPanelOpen = false,
+  isPlannerOpen = false,
   locationStatus = 'idle',
   onLocateUser,
   onCommand,
@@ -66,9 +72,11 @@ export function CameraControls({
     <div
       role="group"
       aria-label="Camera"
-      className={`glass fixed bottom-[max(calc(82px_+_env(safe-area-inset-bottom)),calc(var(--sheet-h)_+_12px))] right-3 z-10 flex-col rounded-2xl transition-[bottom] duration-200 ease-out [--btn-group-radius:15px] max-sm:btn-group-col sm:bottom-[max(7rem,calc(var(--sheet-h)_+_12px))] sm:right-4 sm:p-1 min-[84rem]:bottom-12 ${
-        hasRoom ? 'flex' : 'hidden'
-      }`}
+      className={`glass fixed bottom-[max(calc(82px_+_env(safe-area-inset-bottom)),calc(var(--sheet-h)_+_12px))] right-3 z-10 flex-col rounded-2xl transition-[bottom,right] duration-200 ease-out [--btn-group-radius:15px] max-sm:btn-group-col sm:bottom-[max(7rem,calc(var(--sheet-h)_+_12px))] sm:right-4 sm:p-1 min-[84rem]:bottom-12 ${
+        // The right panel is 360px wide with a 16px margin, plus the same gap again beside it.
+        // Between both panels that gap only opens up from 52rem, so narrower screens keep the old spot.
+        isRightPanelOpen ? (isPlannerOpen ? 'min-[52rem]:right-[392px]' : 'md:right-[392px]') : ''
+      } ${hasRoom ? 'flex' : 'hidden'}`}
     >
       {onLocateUser && (
         <button

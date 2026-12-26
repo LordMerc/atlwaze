@@ -731,6 +731,8 @@ export default function App() {
 
       <CameraControls
         isFollowPillShown={followLabel !== null}
+        isRightPanelOpen={isPanelOpen}
+        isPlannerOpen={isPlannerOpen}
         locationStatus={locationStatus}
         onLocateUser={handleLocateUser}
         onCommand={sendCameraCommand}
