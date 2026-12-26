@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUpDown, BusFront, ChevronDown, Clock, Shuffle } from '
 import { useRef, type RefObject } from 'react';
 import { formatClockTime, LINES, STATIONS_BY_ID, type BoardingTrainMatch } from '../data';
 import { secondsRemaining, useNow } from '../hooks/useTransitFeed';
+import { busEtaSeconds, formatBusEta } from '../shared/busEta';
 import type { BusVehicle, PlannedTrip, StationInfo, TripLeg } from '../shared/types';
 import { LineBadge } from './LineFilterBar';
 import { MobileSheet } from './MobileSheet';
@@ -478,11 +479,8 @@ function findConnectingBuses(
       const stopDist = approxMeters(station.lat, station.lng, next.lat, next.lng);
       const nameHit = nameNeedle.length >= 4 && next.name.toLowerCase().includes(nameNeedle);
       if (stopDist <= 550 || nameHit) {
-        const rawEta = next.arrivalTime
-          ? Math.max(0, Math.round((Date.parse(next.arrivalTime) - nowMs) / 1000))
-          : (next.etaSeconds ?? 60);
-        const etaText =
-          rawEta <= 45 ? 'Arriving' : rawEta < 90 ? '1 min' : `${Math.round(rawEta / 60)} min`;
+        const rawEta = busEtaSeconds(next, nowMs) ?? 60;
+        const etaText = formatBusEta(rawEta);
         matches.push({ bus, stopLabel: next.name, etaSeconds: rawEta, etaText });
         continue;
       }

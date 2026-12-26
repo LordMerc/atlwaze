@@ -1,3 +1,4 @@
+import { MAX_BUS_SPEED_MPS } from '../shared/busEta';
 import {
   bearingBetween,
   clamp,
@@ -13,11 +14,19 @@ import {
   type MeasuredPolyline,
 } from './trackMath';
 
-// How a bus moves between reports. Nothing here touches the map or the GPU, so the same code can be
-// run over recorded feed data to check where buses end up.
+// Where a bus is between reports. A report is 10 to 40 s old by the time it is shown, so a bus on its
+// road is drawn where it should be by now: carried on from the report at the pace it has been keeping,
+// up to its next stop, and standing there once it is due. Nothing here touches the map or the GPU, so
+// the same code can be run over recorded feed data to check where buses end up.
 
 /** The road a trip follows, in the direction of travel. */
 export type BusPath = MeasuredPolyline;
+
+export interface BusDueStop {
+  at: LngLatTuple;
+  /** When the bus is predicted there, in seconds on the animation clock. */
+  dueAt: number;
+}
 
 export interface BusReport {
   lng: number;
@@ -29,6 +38,9 @@ export interface BusReport {
   speedMps: number;
   /** Epoch seconds. */
   reportedAt: number;
+  /** When the report was made, in seconds on the animation clock (the `now` passed in here). */
+  madeAt: number;
+  nextStop: BusDueStop | null;
   /** The road path the bus is on and where on it (see `BusVehicle`); null when it is off its route. */
   shapeKey: string | null;
   shapePos: number | null;
@@ -59,8 +71,16 @@ export interface BusMotion {
    * the hop is a straight line: the bus is off its route, or its path has not arrived yet.
    */
   path: BusPath | null;
-  fromDist: number;
+  /** Where on the path the bus reported. */
   toDist: number;
+  /** Where on the path its next stop is; null when that is unknown or not ahead of the report. */
+  stopDist: number | null;
+  /** Meters from where the bus should be by now to where it was shown when the hop began. */
+  gap: number;
+  madeAt: number;
+  nextStop: BusDueStop | null;
+  /** Average speed between the last two reports, stops and lights included. */
+  paceMps: number;
   /** Displayed distance along the path. */
   dist: number;
   /** Which way along the path the bus points: 1 with it, -1 against it. */
@@ -70,24 +90,38 @@ export interface BusMotion {
    * nothing about how it stands at the end, so there it turns to face the way it reported.
    */
   arrivalFacing: 1 | -1 | null;
-  /** The bus is shown a little past its report, and waits there for the real bus to catch up. */
+  /** The bus was shown a little too far on, and waits there for the real bus to catch up. */
   holding: boolean;
   /** Meters from the path to the displayed bus, left over from joining the path. It fades out. */
   offsetEast: number;
   offsetNorth: number;
 }
 
-/** Buses report about every 30 s; each hop is spread over the time it really took. */
-const DEFAULT_GLIDE_S = 12;
-const MIN_GLIDE_S = 6;
-const MAX_GLIDE_S = 36;
+/** Buses report about every 30 s. */
+const DEFAULT_REPORT_GAP_S = 30;
+/** A new report corrects where the bus is shown over this long: quickly, as the report is already old. */
+const MIN_GLIDE_S = 3;
+const MAX_GLIDE_S = 10;
+/** The speed a correction is driven at, where that fits within the times above. */
+const GLIDE_SPEED_MPS = 30;
+/** The fastest a bus is ever moved along its road, however far it has to catch up. */
+const MAX_SHOWN_SPEED_MPS = 40;
+/** A bus is carried on from its report for this long. After that nothing says it is still going. */
+const MAX_AHEAD_S = 45;
+/** The pace assumed between reports: at most this, and this share of the reported speed for a new bus. */
+const MAX_PACE_MPS = 20;
+const NEW_BUS_PACE_SCALE = 0.55;
+/** A bus due this soon is brought up to its stop in time. */
+const DUE_SOON_S = 45;
+/** A bus this little past its next stop is still standing at it. */
+const AT_STOP_M = 40;
 /** Longer jumps are a vehicle being reassigned or a GPS fault, not driving. */
 const MAX_GLIDE_M = 3000;
 /** Hops shorter than this may be GPS drift, so they say nothing about where the bus points. */
 const MIN_TRAVEL_M = 25;
 /**
- * Dead reckoning past the last report. It is kept short: the bus knows nothing of red lights, and
- * off its path it runs straight ahead. Below the minimum speed (~5 mph) buses stay parked.
+ * Dead reckoning for a bus with no path to follow. It is kept short, as the bus runs straight ahead.
+ * Below the minimum speed (~5 mph) buses stay parked.
  */
 const DEAD_RECKON_MIN_SPEED_MPS = 2.2;
 const DEAD_RECKON_MAX_S = 8;
@@ -114,11 +148,13 @@ const JOIN_RATE = 1.6;
 const JOIN_MAX_SPEED_MPS = 10;
 /** Below this speed the feed's heading is the direction of the path, not of the bus (see the server's snap). */
 const HEADING_MIN_SPEED_MPS = 1;
-/** A report at most this far behind the displayed bus is one it has dead-reckoned past. */
-const HOLD_M = 60;
-/** A hop too long for its time is driven at this speed instead, for at most the catch-up time. */
-const MAX_PATH_SPEED_MPS = 30;
-const MAX_CATCH_UP_S = 60;
+/**
+ * A bus shown at most this far ahead of the real one waits for it. Further, or once the real one has
+ * not moved for a whole report, it eases back.
+ */
+const HOLD_M = 400;
+/** As far as a bus can be carried past its report. Beyond this a report behind it is not an overshoot. */
+const MAX_OVERSHOOT_M = MAX_PACE_MPS * MAX_AHEAD_S;
 /** The bus heading is that of a chord this long, which rounds off the path's corners. */
 const HEADING_CHORD_M = 12;
 /** The fastest a bus on its path is turned. */
@@ -259,18 +295,88 @@ function placeOnPath(motion: BusMotion, path: BusPath): void {
   motion.lat = lat + motion.offsetNorth / METERS_PER_DEGREE;
 }
 
+// --- Where the bus is now -------------------------------------------------------------------
+
+/** Finds the next stop on the path, from the report on. Only for a bus that drives with its path. */
+function locateStop(motion: BusMotion, path: BusPath): void {
+  motion.stopDist = null;
+  if (!motion.nextStop || motion.facing < 0) return;
+  const { toDist } = motion;
+  const match = projectNear(
+    path,
+    motion.nextStop.at,
+    toDist - AT_STOP_M,
+    toDist + STOP_SEARCH_M,
+    toDist,
+    SAME_PASS_COST,
+  );
+  if (match && match.offset <= STOP_MAX_OFFSET_M) motion.stopDist = Math.max(match.dist, toDist);
+}
+
+/** Where on its path the bus should be by now, going by its last report. */
+function liveDist(motion: BusMotion, path: BusPath, now: number): number {
+  const { toDist, stopDist, nextStop, madeAt, facing } = motion;
+  const age = clamp(now - madeAt, 0, MAX_AHEAD_S);
+  let ahead = motion.paceMps * age;
+  if (stopDist !== null && nextStop) {
+    const toStop = stopDist - toDist;
+    const left = nextStop.dueAt - now;
+    if (left <= DUE_SOON_S) {
+      const share = left <= 0 ? 1 : age / (age + left);
+      ahead = Math.max(ahead, Math.min(toStop * share, MAX_BUS_SPEED_MPS * age));
+    }
+    // It has not been reported past the stop, so it is not shown past it.
+    ahead = Math.min(ahead, toStop);
+  }
+  return clamp(toDist + facing * ahead, 0, path.length);
+}
+
+/** Starts closing the gap between where the bus is shown and where it should be. */
+function startCorrection(motion: BusMotion, path: BusPath, now: number): void {
+  motion.gap = motion.dist - liveDist(motion, path, now);
+  motion.glideStart = now;
+  motion.glideDuration = clamp(Math.abs(motion.gap) / GLIDE_SPEED_MPS, MIN_GLIDE_S, MAX_GLIDE_S);
+  const isAhead = motion.gap * motion.facing > 0;
+  // A bus shown past a stop that is still ahead of its report goes back to it.
+  const isPastStop =
+    motion.stopDist !== null &&
+    (motion.stopDist - motion.toDist) * motion.facing > 0 &&
+    (motion.dist - motion.stopDist) * motion.facing > AT_STOP_M;
+  motion.holding =
+    isAhead && !isPastStop && Math.abs(motion.gap) <= HOLD_M && motion.paceMps > 0;
+}
+
+/** The average speed from the last report to this one. */
+function measurePace(motion: BusMotion, report: BusReport, path: BusPath | null): number {
+  const elapsed = report.reportedAt - motion.reportedAt;
+  if (!(elapsed > 0)) return motion.paceMps;
+  const straight = haversineMeters(motion.target, [report.lng, report.lat]);
+  let meters = straight;
+  if (
+    path &&
+    motion.shapeKey === report.shapeKey &&
+    motion.shapePos !== null &&
+    report.shapePos !== null
+  ) {
+    const along = distanceAtPos(path, report.shapePos) - distanceAtPos(path, motion.shapePos);
+    // More than this is a jump to another pass of the route, not a drive along it.
+    if (Math.abs(along) <= straight * DETOUR_RATIO + DETOUR_SLACK_M) meters = Math.abs(along);
+  }
+  // A parked bus drifts a little.
+  return meters < MIN_TRAVEL_M ? 0 : Math.min(meters / elapsed, MAX_PACE_MPS);
+}
+
 // --- Hops -----------------------------------------------------------------------------------
 
 /**
- * Starts a hop along the road, from wherever the bus is shown to `toDist`. Returns false, changing
- * nothing, when the bus is not near the part of the path that leads there.
+ * Starts a hop along the road, from wherever the bus is shown to where a report at `toDist` puts it
+ * now. Returns false, changing nothing, when the bus is not near the part of the path that leads there.
  */
 function startPathHop(
   motion: BusMotion,
   path: BusPath,
   toDist: number,
   now: number,
-  duration: number,
   slack: number,
 ): boolean {
   const pose: LngLatTuple = [motion.lng, motion.lat];
@@ -278,6 +384,8 @@ function startPathHop(
   const gap = haversineMeters(pose, [end.lng, end.lat]);
   const reach = gap * DETOUR_RATIO + slack;
   const samePath = motion.path === path;
+  // The bus was carried this far along the road by dead reckoning, so it may be brought back as far.
+  const carried = samePath ? Math.abs(motion.dist - motion.toDist) : 0;
   const reportedFacing =
     motion.reportedBearing === null
       ? null
@@ -289,7 +397,7 @@ function startPathHop(
   let unsettled = motion.arrivalFacing !== null;
   let offsetEast = motion.offsetEast;
   let offsetNorth = motion.offsetNorth;
-  if (samePath && Math.abs(toDist - motion.dist) <= reach) {
+  if (samePath && Math.abs(toDist - motion.dist) <= reach + carried) {
     fromDist = motion.dist;
     facing = motion.facing;
   } else {
@@ -306,41 +414,37 @@ function startPathHop(
     // A bus new to a path faces the way it reports. A parked bus that only changes pass has not
     // turned round: its report gives the direction of the new pass, not its own.
     const reported =
-      samePath && motion.speedMps < HEADING_MIN_SPEED_MPS ? null : reportedFacing;
+      samePath && motion.paceMps === 0 && motion.speedMps < HEADING_MIN_SPEED_MPS
+        ? null
+        : reportedFacing;
     facing = reported ?? facingOf(motion.bearing, pathBearing(path, fromDist));
     unsettled = reported !== null;
   }
 
   const travel = toDist - fromDist;
-  // A report just behind a bus that still faces the same way is one it ran past while dead
-  // reckoning. It keeps facing forward: if the real bus is still moving it waits to be caught up,
-  // and if the real bus has stopped it eases back to where that is.
+  // A report behind a bus that still faces the same way is one it was carried past. It keeps facing
+  // forward: it waits for the real bus to catch up, or eases back to where that is.
   const overshot =
-    travel * facing < 0 && Math.abs(travel) <= HOLD_M && reportedFacing !== -facing;
-  const holding = overshot && motion.speedMps >= DEAD_RECKON_MIN_SPEED_MPS;
+    travel * facing < 0 && Math.abs(travel) <= MAX_OVERSHOOT_M && reportedFacing !== -facing;
   // Only driving turns a bus round. The heading of a parked bus wanders, and would spin it.
   if (!overshot && Math.abs(travel) > MIN_TRAVEL_M) facing = travel > 0 ? 1 : -1;
   const arrivalFacing =
     unsettled && reportedFacing !== null && reportedFacing !== facing ? reportedFacing : null;
 
   motion.path = path;
-  motion.fromDist = fromDist;
   motion.toDist = toDist;
   motion.dist = fromDist;
   motion.facing = facing;
   motion.arrivalFacing = arrivalFacing;
-  motion.holding = holding;
   motion.offsetEast = offsetEast;
   motion.offsetNorth = offsetNorth;
   motion.travelBearing = null;
-  motion.glideStart = now;
-  motion.glideDuration = holding
-    ? 0
-    : Math.min(Math.max(duration, Math.abs(travel) / MAX_PATH_SPEED_MPS), MAX_CATCH_UP_S);
+  locateStop(motion, path);
+  startCorrection(motion, path, now);
   return true;
 }
 
-function startStraightHop(motion: BusMotion, now: number, duration: number): void {
+function startStraightHop(motion: BusMotion, now: number): void {
   const from: LngLatTuple = [motion.lng, motion.lat];
   motion.path = null;
   motion.arrivalFacing = null;
@@ -349,22 +453,22 @@ function startStraightHop(motion: BusMotion, now: number, duration: number): voi
   motion.offsetNorth = 0;
   motion.from = from;
   motion.glideStart = now;
-  motion.glideDuration = duration;
+  const hop = haversineMeters(from, motion.target);
+  motion.glideDuration = clamp(hop / GLIDE_SPEED_MPS, MIN_GLIDE_S, MAX_GLIDE_S);
   motion.travelBearing =
-    haversineMeters(from, motion.target) > MIN_TRAVEL_M ? bearingBetween(from, motion.target) : null;
+    hop > MIN_TRAVEL_M ? bearingBetween(from, motion.target) : null;
 }
 
 function startHop(
   motion: BusMotion,
   path: BusPath | null,
   now: number,
-  duration: number,
   slack: number,
 ): void {
   if (
     path !== null &&
     motion.shapePos !== null &&
-    startPathHop(motion, path, distanceAtPos(path, motion.shapePos), now, duration, slack)
+    startPathHop(motion, path, distanceAtPos(path, motion.shapePos), now, slack)
   ) {
     return;
   }
@@ -384,12 +488,12 @@ function startHop(
     if (
       near &&
       near.offset <= JOIN_MAX_M &&
-      startPathHop(motion, previous, near.dist, now, duration, slack)
+      startPathHop(motion, previous, near.dist, now, slack)
     ) {
       return;
     }
   }
-  startStraightHop(motion, now, duration);
+  startStraightHop(motion, now);
 }
 
 function adoptReport(motion: BusMotion, report: BusReport): void {
@@ -398,11 +502,13 @@ function adoptReport(motion: BusMotion, report: BusReport): void {
   motion.canDeadReckon = report.bearing !== null && report.bearingIsMeasured;
   motion.speedMps = Number.isFinite(report.speedMps) ? Math.max(0, report.speedMps) : 0;
   motion.reportedAt = report.reportedAt;
+  motion.madeAt = report.madeAt;
+  motion.nextStop = report.nextStop;
   motion.shapeKey = report.shapeKey;
   motion.shapePos = report.shapePos;
 }
 
-/** A bus seen for the first time, parked where it reported. `path` is the road for its shape, if loaded. */
+/** A bus seen for the first time, placed where it should be by now. `path` is its road, if loaded. */
 export function createBusMotion(report: BusReport, path: BusPath | null, now: number): BusMotion {
   const target: LngLatTuple = [report.lng, report.lat];
   const motion: BusMotion = {
@@ -421,8 +527,12 @@ export function createBusMotion(report: BusReport, path: BusPath | null, now: nu
     shapeKey: null,
     shapePos: null,
     path: null,
-    fromDist: 0,
     toDist: 0,
+    stopDist: null,
+    gap: 0,
+    madeAt: report.madeAt,
+    nextStop: null,
+    paceMps: 0,
     dist: 0,
     facing: 1,
     arrivalFacing: null,
@@ -431,7 +541,9 @@ export function createBusMotion(report: BusReport, path: BusPath | null, now: nu
     offsetNorth: 0,
   };
   adoptReport(motion, report);
-  startHop(motion, path, now, 0, DETOUR_SLACK_M);
+  motion.paceMps = Math.min(motion.speedMps * NEW_BUS_PACE_SCALE, MAX_PACE_MPS);
+  startHop(motion, path, now, DETOUR_SLACK_M);
+  settleBus(motion, now);
   return motion;
 }
 
@@ -443,9 +555,9 @@ export function applyBusReport(
   now: number,
 ): void {
   const elapsed = report.reportedAt - motion.reportedAt;
-  const duration = clamp(elapsed > 0 ? elapsed : DEFAULT_GLIDE_S, MIN_GLIDE_S, MAX_GLIDE_S);
   const hop = haversineMeters([motion.lng, motion.lat], [report.lng, report.lat]);
   const previousSpeed = motion.speedMps;
+  motion.paceMps = measurePace(motion, report, path);
   adoptReport(motion, report);
   if (hop > MAX_GLIDE_M) {
     // Too far to have been driven: the bus reappears at its report.
@@ -453,28 +565,44 @@ export function applyBusReport(
     motion.lat = report.lat;
     motion.path = null;
     if (report.bearing !== null) motion.bearing = report.bearing;
-    startHop(motion, path, now, 0, DETOUR_SLACK_M);
-    settleBus(motion);
+    motion.paceMps = Math.min(motion.speedMps * NEW_BUS_PACE_SCALE, MAX_PACE_MPS);
+    startHop(motion, path, now, DETOUR_SLACK_M);
+    settleBus(motion, now);
     return;
   }
-  const driven = Math.max(previousSpeed, motion.speedMps) * (elapsed > 0 ? elapsed : DEFAULT_GLIDE_S);
-  startHop(motion, path, now, duration, Math.min(MIN_DETOUR_SLACK_M + driven, MAX_DETOUR_SLACK_M));
+  const driven = Math.max(previousSpeed, motion.speedMps) * (elapsed > 0 ? elapsed : DEFAULT_REPORT_GAP_S);
+  startHop(motion, path, now, Math.min(MIN_DETOUR_SLACK_M + driven, MAX_DETOUR_SLACK_M));
 }
 
-/** Moves a bus onto its road once the path arrives, keeping what is left of the current hop. */
+/** A new prediction for the next stop, or a new next stop, with no new report. */
+export function retimeBus(motion: BusMotion, nextStop: BusDueStop | null, now: number): void {
+  motion.nextStop = nextStop;
+  if (!motion.path) return;
+  locateStop(motion, motion.path);
+  startCorrection(motion, motion.path, now);
+}
+
+/** Moves a bus onto its road once the path arrives. */
 export function attachBusPath(motion: BusMotion, path: BusPath, now: number): void {
   if (motion.path === path || motion.shapePos === null) return;
-  const remaining = Math.max(0, motion.glideStart + motion.glideDuration - now);
-  startPathHop(motion, path, distanceAtPos(path, motion.shapePos), now, remaining, DETOUR_SLACK_M);
+  startPathHop(motion, path, distanceAtPos(path, motion.shapePos), now, DETOUR_SLACK_M);
 }
 
-/** Puts a bus exactly where, and facing the way, it last reported. */
-export function settleBus(motion: BusMotion): void {
+/** At the end of a hop, faces a bus the way it reported. */
+function turnToReport(motion: BusMotion, path: BusPath): void {
+  if (motion.arrivalFacing === null) return;
+  motion.facing = motion.arrivalFacing;
+  motion.arrivalFacing = null;
+  locateStop(motion, path);
+}
+
+/** Puts a bus straight where it should be by now, facing the way it last reported. */
+export function settleBus(motion: BusMotion, now: number): void {
   const { path } = motion;
   if (path) {
-    motion.dist = motion.fromDist = motion.toDist;
-    motion.facing = motion.arrivalFacing ?? motion.facing;
-    motion.arrivalFacing = null;
+    turnToReport(motion, path);
+    motion.dist = liveDist(motion, path, now);
+    motion.gap = 0;
     motion.holding = false;
     motion.offsetEast = 0;
     motion.offsetNorth = 0;
@@ -503,23 +631,19 @@ function deadReckoning(motion: BusMotion, now: number): { meters: number; active
 function advanceOnPath(motion: BusMotion, path: BusPath, now: number, dt: number): boolean {
   const progress =
     motion.glideDuration > 0 ? clamp((now - motion.glideStart) / motion.glideDuration, 0, 1) : 1;
-  let goal = lerp(motion.fromDist, motion.toDist, progress);
-  let reckoning = false;
-  if (progress >= 1) {
-    if (motion.arrivalFacing !== null) {
-      motion.facing = motion.arrivalFacing;
-      motion.arrivalFacing = null;
-    }
-    const { meters, active } = deadReckoning(motion, now);
-    goal = clamp(motion.toDist + motion.facing * meters, 0, path.length);
-    reckoning = active;
-  }
+  if (progress >= 1) turnToReport(motion, path);
+  let goal = liveDist(motion, path, now) + motion.gap * (1 - progress);
+  // Still going, or due to pull up to its stop.
+  const isDue = motion.stopDist !== null && motion.nextStop !== null && now < motion.nextStop.dueAt;
+  const reckoning = isDue || (now - motion.madeAt < MAX_AHEAD_S && motion.paceMps > 0);
   if (motion.holding) {
     goal = motion.facing > 0 ? Math.max(goal, motion.dist) : Math.min(goal, motion.dist);
   }
 
-  // The goal moves at a steady speed; damping towards it rounds off the starts and stops.
-  motion.dist = lerp(motion.dist, goal, dampFactor(2.2, dt));
+  // Damping towards the goal rounds off the starts and stops.
+  const step = (goal - motion.dist) * dampFactor(2.2, dt);
+  const maxStep = MAX_SHOWN_SPEED_MPS * dt;
+  motion.dist += clamp(step, -maxStep, maxStep);
   const beside = Math.hypot(motion.offsetEast, motion.offsetNorth);
   const fade =
     beside > 0

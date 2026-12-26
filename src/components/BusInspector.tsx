@@ -1,6 +1,7 @@
 import { BusFront, MapPin } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { describeFeedWait, useNow, type FeedReach } from '../hooks/useTransitFeed';
+import { busEtaSeconds, formatBusEta } from '../shared/busEta';
 import type { BusNextStop, BusVehicle, CardinalDirection } from '../shared/types';
 import { FollowButton } from './FollowButton';
 import { MobileSheet } from './MobileSheet';
@@ -138,10 +139,6 @@ export function BusInspector({ busId, bus, feedReach, isFollowing, onToggleFollo
   );
 }
 
-function formatStopEta(etaSeconds: number): string {
-  return etaSeconds <= 45 ? 'Arriving' : `${Math.round(etaSeconds / 60)} min`;
-}
-
 function NextStopCard({ stop }: { stop: BusNextStop }) {
   return (
     <section aria-label="Next stop" className="mt-2.5 flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2 md:mt-5 md:p-3.5">
@@ -155,11 +152,17 @@ function NextStopCard({ stop }: { stop: BusNextStop }) {
       </div>
       {stop.etaSeconds !== undefined && (
         <span className="shrink-0 whitespace-nowrap rounded-md bg-cyan-400/15 px-2 py-1.5 font-sign text-sm font-bold leading-none tabular-nums text-cyan-200">
-          {formatStopEta(stop.etaSeconds)}
+          <StopEta stop={stop} />
         </span>
       )}
     </section>
   );
+}
+
+/** Its own component, so the one-second clock re-renders only this. */
+function StopEta({ stop }: { stop: BusNextStop }) {
+  const eta = busEtaSeconds(stop, useNow());
+  return eta === undefined ? null : formatBusEta(eta);
 }
 
 /** Its own component, so the one-second clock re-renders only this line. */

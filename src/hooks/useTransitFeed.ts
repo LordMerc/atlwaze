@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { syncServerClock } from '../shared/serverClock';
 import type {
   BusVehicle,
   BusesApiResponse,
@@ -92,6 +93,7 @@ function usePolledJson<T>(
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
         });
         if (!response.ok) throw new Error(`${url} responded with ${response.status}`);
+        syncServerClock(response.headers);
         const data = (await response.json()) as T;
         if (controller.signal.aborted) return;
         setState({ data, receivedAt: Date.now(), error: null, failures: 0 });

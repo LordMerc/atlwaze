@@ -387,6 +387,8 @@ export interface SnappedPosition {
   shapeKey?: string;
   /** Where on that path: the index of the point behind the bus plus the fraction of the way to the next. */
   shapePos?: number;
+  /** The bus is driving the path backwards. */
+  againstShape?: boolean;
 }
 
 /**
@@ -469,20 +471,78 @@ export function snapBusToRoad(
     lng: lng + east / metersPerLng,
     bearing: bearing > 0 ? bearing : bearing + 360,
     snapped: true,
+    againstShape,
     shapeKey: shape.key,
     shapePos: Math.round((segment / 2 + t) * 1e4) / 1e4,
   };
+}
+
+/** A stop this far behind a bus on its road has been served. Less may be the bus still standing at it. */
+const PASSED_STOP_M = 40;
+/** How far behind a bus to look for a stop it has passed, and how far from the road a stop may be. */
+const PASSED_SEARCH_M = 1_500;
+const STOP_MAX_OFFSET_M = 45;
+
+/**
+ * Whether a bus at `shapePos` on a road path has already driven past a stop. False when unsure, and
+ * where the road leads past it again: a route may pass a stop on the way in and serve it on the way out.
+ */
+export function hasPassedStop(shapeKey: string, shapePos: number, stop: BusStop): boolean {
+  const points = shapesByKey.get(shapeKey)?.points;
+  if (!points) return false;
+  const metersPerLng = METERS_PER_DEGREE * Math.cos(stop.lat * DEG);
+  // In meters east and north of the stop.
+  const eastOf = (i: number) => (points[i] / MICRODEGREES - stop.lng) * metersPerLng;
+  const northOf = (i: number) => (points[i + 1] / MICRODEGREES - stop.lat) * METERS_PER_DEGREE;
+
+  const lengthOf = (segment: number) => {
+    const i = segment * 2;
+    return Math.hypot(eastOf(i + 2) - eastOf(i), northOf(i + 2) - northOf(i));
+  };
+  const busSegment = Math.floor(shapePos);
+  const lastSegment = points.length / 2 - 2;
+  if (busSegment > lastSegment) return false;
+
+  // Walks along the road from behind the bus to ahead of it. `startAhead` is how far ahead of the bus
+  // a segment starts.
+  let segment = busSegment;
+  let startAhead = -(shapePos - busSegment) * lengthOf(busSegment);
+  while (segment > 0 && startAhead > -PASSED_SEARCH_M) startAhead -= lengthOf(--segment);
+
+  let isBehind = false;
+  /** The nearest point of the pass being walked, from where the road nears the stop to where it leaves. */
+  let pass: { offset: number; ahead: number } | null = null;
+  for (; segment <= lastSegment && startAhead < PASSED_SEARCH_M; segment++) {
+    const i = segment * 2;
+    const length = lengthOf(segment);
+    const runEast = eastOf(i + 2) - eastOf(i);
+    const runNorth = northOf(i + 2) - northOf(i);
+    const along =
+      length > 0 ? -(eastOf(i) * runEast + northOf(i) * runNorth) / (length * length) : 0;
+    const t = Math.min(1, Math.max(0, along));
+    const offset = Math.hypot(eastOf(i) + runEast * t, northOf(i) + runNorth * t);
+    if (offset > STOP_MAX_OFFSET_M) {
+      if (pass && pass.ahead >= -PASSED_STOP_M) return false;
+      if (pass) isBehind = true;
+      pass = null;
+    } else if (!pass || offset < pass.offset) {
+      pass = { offset, ahead: startAhead + length * t };
+    }
+    startAhead += length;
+  }
+  if (pass) return pass.ahead < -PASSED_STOP_M;
+  return isBehind;
+}
+
+/** False until the first download has been parsed. Until then no key is known, old ones included. */
+export function hasBusShapes(): boolean {
+  return shapesByKey.size > 0;
 }
 
 /**
  * The points of a road path as [lng, lat, dLng, dLat, ...] in millionths of a degree: the first point,
  * then each point's step from the one before. Undefined for a key from an older timetable.
  */
-/** False until the first download has been parsed. Until then no key is known, old ones included. */
-export function hasBusShapes(): boolean {
-  return shapesByKey.size > 0;
-}
-
 export function getBusShape(key: string): number[] | undefined {
   const points = shapesByKey.get(key)?.points;
   if (!points) return undefined;

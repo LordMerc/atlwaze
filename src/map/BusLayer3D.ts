@@ -6,6 +6,7 @@ import {
   type CustomRenderMethodInput,
   type Map as MapLibreMap,
 } from 'maplibre-gl';
+import { toServerTime } from '../shared/serverClock';
 import type { BusVehicle } from '../shared/types';
 import { evaluateStops, type ZoomStops } from './mapStyles';
 import {
@@ -14,6 +15,7 @@ import {
   attachBusPath,
   busRouteToStop,
   createBusMotion,
+  retimeBus,
   settleBus,
   type BusMotion,
   type BusPath,
@@ -83,6 +85,8 @@ const CYAN = new THREE.Color('#22d3ee');
 interface BusState extends BusMotion {
   id: string;
   reportKey: string;
+  /** The next stop and its predicted time, which change between reports too. */
+  stopKey: string;
   /** 0..1 scale used to ease buses in and out. */
   presence: number;
   leaving: boolean;
@@ -508,6 +512,7 @@ export class BusLayer3D implements CustomLayerInterface {
     this.showBuses = showBuses;
     this.selectedBusId = selectedBusId;
     const now = performance.now() / 1000;
+    const epoch = toServerTime(Date.now()) / 1000;
     const seen = new Set<string>();
 
     for (const bus of buses) {
@@ -527,19 +532,28 @@ export class BusLayer3D implements CustomLayerInterface {
         }
       }
       const onRoad = typeof bus.shapeKey === 'string' && Number.isFinite(bus.shapePos);
+      const reportedAt = Date.parse(bus.updatedAt) / 1000;
+      const dueAt = Date.parse(bus.nextStop?.arrivalTime ?? '') / 1000;
       const report: BusReport = {
         lng: bus.lng,
         lat: bus.lat,
         bearing,
         bearingIsMeasured,
         speedMps: bus.speedMps,
-        reportedAt: Date.parse(bus.updatedAt) / 1000,
+        reportedAt,
+        // Both on the clock the bus is animated by.
+        madeAt: now - Math.max(0, epoch - reportedAt),
+        nextStop:
+          bus.nextStop && Number.isFinite(dueAt)
+            ? { at: [bus.nextStop.lng, bus.nextStop.lat], dueAt: now + dueAt - epoch }
+            : null,
         shapeKey: onRoad ? bus.shapeKey! : null,
         shapePos: onRoad ? bus.shapePos! : null,
       };
       if (report.shapeKey && bus.id === selectedBusId) this.shapes.request(report.shapeKey, true);
       const path = this.shapes.get(report.shapeKey);
       const reportKey = [bus.updatedAt, bus.lng, bus.lat, bus.bearing, bus.shapeKey].join('|');
+      const stopKey = [bus.nextStop?.stopId, bus.nextStop?.arrivalTime].join('|');
       const state = this.states.get(bus.id);
 
       if (!state) {
@@ -547,6 +561,7 @@ export class BusLayer3D implements CustomLayerInterface {
           ...createBusMotion(report, path, now),
           id: bus.id,
           reportKey,
+          stopKey,
           presence: 0,
           leaving: false,
         });
@@ -555,8 +570,13 @@ export class BusLayer3D implements CustomLayerInterface {
 
       state.leaving = false;
       // The same report again (another bus was selected, say) must not restart the glide.
-      if (state.reportKey === reportKey) continue;
+      if (state.reportKey === reportKey) {
+        if (state.stopKey !== stopKey) retimeBus(state, report.nextStop, now);
+        state.stopKey = stopKey;
+        continue;
+      }
       state.reportKey = reportKey;
+      state.stopKey = stopKey;
       applyBusReport(state, report, path, now);
     }
 
@@ -678,7 +698,7 @@ export class BusLayer3D implements CustomLayerInterface {
       const shown = !state.leaving && this.showBuses;
       const wasDrawn = state.presence > 0;
       // An unseen bus, or one returning from a background tab, has no motion to preserve.
-      if (dt > 2 || state.presence === 0) settleBus(state);
+      if (dt > 2 || state.presence === 0) settleBus(state, now);
       else if (advanceBus(state, now, dt)) animating = true;
 
       state.presence = clamp(state.presence + (shown ? dt : -dt) / FADE_S, 0, 1);
