@@ -1,5 +1,5 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AttributionControl,
   LngLat,
@@ -88,8 +88,6 @@ export interface AtlantaMapProps {
   /** Ignored while a train is being followed. */
   followBusId?: string | null;
   onSelectBus?: (busId: string | null) => void;
-  /** Set to the bus layer while the map is up, for asking where buses are drawn. */
-  busLayerRef?: RefObject<BusLayer3D | null>;
   selectedFlightId?: string | null;
   /** Ignored while a train or bus is being followed. */
   followFlightId?: string | null;
@@ -1596,7 +1594,6 @@ export function AtlantaMap(props: AtlantaMapProps) {
       streetcarLayerRef.current = streetcarLayer;
       planeLayerRef.current = planeLayer;
       busLayerRef.current = busLayer;
-      if (propsRef.current.busLayerRef) propsRef.current.busLayerRef.current = busLayer;
       trainLayerRef.current = trainLayer;
 
       map.on('click', (event: MapMouseEvent) => {
@@ -1662,7 +1659,6 @@ export function AtlantaMap(props: AtlantaMapProps) {
       streetcarLayerRef.current = null;
       planeLayerRef.current = null;
       busLayerRef.current = null;
-      if (propsRef.current.busLayerRef) propsRef.current.busLayerRef.current = null;
       trainLayerRef.current = null;
       setReady(false);
     };
@@ -1772,10 +1768,8 @@ export function AtlantaMap(props: AtlantaMapProps) {
         const start: [number, number] = [pose.lng, pose.lat];
         // Along the road when the bus is following one; otherwise straight to the stop.
         const route = layer?.getBusRouteToStop(selectedBus.id, stop) ?? [start, stop];
-        const meters =
-          layer?.getBusMetersToStop(selectedBus.id, stop) ?? haversineMeters(start, stop);
         const eta = busEtaSeconds(nextStop, Date.now());
-        const etaText = eta === undefined ? '' : ` · ${formatBusEta(eta, meters)}`;
+        const etaText = eta === undefined ? '' : ` · ${formatBusEta(eta)}`;
         setSourceData(map, SOURCE.busNextStop, {
           type: 'FeatureCollection',
           features: [
@@ -1793,7 +1787,7 @@ export function AtlantaMap(props: AtlantaMapProps) {
         });
       };
       draw();
-      // The bus keeps moving between reports, so its line and the wording follow it.
+      // The bus keeps moving between reports, so its line follows it.
       const timer = window.setInterval(draw, 1_000);
       return () => window.clearInterval(timer);
     }

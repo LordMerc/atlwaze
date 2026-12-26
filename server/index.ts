@@ -6,6 +6,7 @@ import compression from 'compression';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { STATIONS_BY_ID } from '../src/data/index';
+import { SERVER_TIME_HEADER } from '../src/shared/serverClock';
 import type { ServiceStatusResponse } from '../src/shared/types';
 import { getBusShape, hasBusShapes } from './busStops';
 import { getBuses } from './martaBus';
@@ -24,7 +25,8 @@ const FEED_CACHE_CONTROL = 'public, max-age=5, s-maxage=10, stale-while-revalida
 const SHAPE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 function sendFeed(res: Response, body: unknown): void {
-  res.set('Cache-Control', FEED_CACHE_CONTROL).json(body);
+  res.set('Cache-Control', FEED_CACHE_CONTROL);
+  res.set(SERVER_TIME_HEADER, String(Date.now())).json(body);
 }
 
 const app = express();

@@ -1,7 +1,14 @@
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { isInBox, METRO_BOUNDS } from '../src/shared/metro';
 import type { BusNextStop, BusVehicle, BusesApiResponse } from '../src/shared/types';
-import { ensureBusStopsLoaded, getStopById, getTripStopIds, snapBusToRoad, type BusStop } from './busStops';
+import {
+  ensureBusStopsLoaded,
+  getStopById,
+  getTripStopIds,
+  hasPassedStop,
+  snapBusToRoad,
+  type BusStop,
+} from './busStops';
 import { getSimulatedBuses } from './simulator';
 
 // The bare /vehicle URL redirects to plain HTTP, which times out. This is the file behind it.
@@ -13,9 +20,6 @@ const TIMEOUT_MS = 6_000;
 const STALE_AFTER_S = 10 * 60;
 /** A bus still counts as heading to a stop this long after its predicted arrival. */
 const ARRIVAL_GRACE_S = 30;
-/** Beyond this straight-line distance a bus is given at least a minute, however soon the feed says. */
-const NEAR_STOP_M = 320;
-const MIN_FAR_ETA_S = 60;
 /** How far off a prediction may be before it is dropped: a fixed allowance plus highway speed. */
 const MAX_STOP_ERROR_M = 2_000;
 const MAX_BUS_SPEED_MPS = 30;
@@ -102,30 +106,39 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
 
 /**
  * The feed sometimes predicts an arrival within seconds for a bus that is miles away, mostly when the
- * bus is still on a trip the feed considers over. Also floors ETA by physical distance, so a bus well
- * short of its stop is not said to be seconds away.
+ * bus is still on a trip the feed considers over. A bus is also not said to arrive before it could
+ * get there from where it reported. That counts from the report, so asking again does not delay it.
  */
-function sanitizeNextStop(lat: number, lng: number, stop: BusNextStop): BusNextStop | undefined {
+function sanitizeNextStop(
+  lat: number,
+  lng: number,
+  reportedAt: number,
+  stop: BusNextStop,
+): BusNextStop | undefined {
   const distM = distanceMeters(lat, lng, stop.lat, stop.lng);
   const eta = stop.etaSeconds;
   // Drop implausible stale stops (> 900m away claiming <= 30s arrival, or physically unreachable).
   if (eta !== undefined) {
     if (eta <= 30 && distM > 900) return undefined;
     if (distM > 1_000 + eta * MAX_BUS_SPEED_MPS) return undefined;
-    const physicalMinEta =
-      distM > NEAR_STOP_M ? Math.max(MIN_FAR_ETA_S, Math.round(distM / 10)) : 0;
-    if (eta < physicalMinEta) {
+    const predicted = Date.parse(stop.arrivalTime ?? '') / 1000;
+    const earliest = Math.round(reportedAt + distM / MAX_BUS_SPEED_MPS);
+    if (predicted < earliest) {
       return {
         ...stop,
-        etaSeconds: physicalMinEta,
-        arrivalTime: new Date(Date.now() + physicalMinEta * 1000).toISOString(),
+        etaSeconds: Math.max(0, eta + earliest - predicted),
+        arrivalTime: new Date(earliest * 1000).toISOString(),
       };
     }
   }
   return stop;
 }
 
-type NextStopLookup = (tripId: string, vehicleId: string) => BusNextStop | undefined;
+type NextStopLookup = (
+  tripId: string,
+  vehicleId: string,
+  hasPassed: (stop: BusStop) => boolean,
+) => BusNextStop | undefined;
 
 function buildNextStopLookup(feed: Feed): NextStopLookup {
   // As with positions, the feed's own clock is used rather than the local one.
@@ -151,13 +164,32 @@ function buildNextStopLookup(feed: Feed): NextStopLookup {
     }
   }
 
-  return (tripId, vehicleId) => {
+  return (tripId, vehicleId, hasPassed) => {
     // The vehicle match covers buses between trips, whose reported trip has no stops left.
-    const upcoming = byTrip.get(tripId) ?? byVehicle.get(vehicleId);
-    const stop = upcoming && resolveStop(upcoming.trip, upcoming.stop);
+    const onTrip = byTrip.get(tripId);
+    const upcoming = onTrip ?? byVehicle.get(vehicleId);
+    if (!upcoming) return undefined;
+    let update = upcoming.stop;
+    let stop = resolveStop(upcoming.trip, update);
+    if (onTrip && stop && hasPassed(stop)) {
+      // The prediction lags the bus: name the first stop it has not driven past yet.
+      const updates = onTrip.trip.stopTimeUpdate ?? [];
+      const later = updates
+        .slice(updates.indexOf(update) + 1)
+        .filter(({ scheduleRelationship }) => scheduleRelationship !== SKIPPED);
+      stop = undefined;
+      for (const candidate of later) {
+        const next = resolveStop(onTrip.trip, candidate);
+        if (!next) break;
+        if (hasPassed(next)) continue;
+        update = candidate;
+        stop = next;
+        break;
+      }
+    }
     if (!stop) return undefined;
     const nextStop: BusNextStop = { stopId: stop.id, name: stop.name, lat: stop.lat, lng: stop.lng };
-    const time = stopTime(upcoming.stop);
+    const time = stopTime(update);
     if (time) {
       nextStop.arrivalTime = new Date(time * 1000).toISOString();
       nextStop.etaSeconds = Math.max(0, time - nowSec);
@@ -200,14 +232,21 @@ async function fetchLiveBuses(): Promise<BusVehicle[]> {
     const id = vehicle?.id || entity.id;
     const routeId = trip?.routeId ?? '';
     const tripId = trip?.tripId ?? '';
-    const { lat, lng, bearing, shapeKey, shapePos } = snapBusToRoad(
+    const { lat, lng, bearing, shapeKey, shapePos, againstShape } = snapBusToRoad(
       tripId,
       latitude,
       longitude,
       position.bearing ?? 0,
       position.speed ?? 0,
     );
-    const nextStop = findNextStop(tripId, id);
+    // Driving against its trip's direction, a bus has not passed what lies behind it on the path.
+    const nextStop = findNextStop(
+      tripId,
+      id,
+      (stop) =>
+        shapeKey !== undefined && shapePos !== undefined && !againstShape &&
+        hasPassedStop(shapeKey, shapePos, stop),
+    );
     buses.push({
       id,
       routeId: ROUTE_NAMES[routeId] ?? routeId,
@@ -218,7 +257,7 @@ async function fetchLiveBuses(): Promise<BusVehicle[]> {
       speedMps: Math.round((position.speed ?? 0) * 10) / 10,
       isRealtime: true,
       updatedAt: new Date(reportedAt ? reportedAt * 1000 : Date.now()).toISOString(),
-      nextStop: nextStop ? sanitizeNextStop(lat, lng, nextStop) : undefined,
+      nextStop: nextStop ? sanitizeNextStop(lat, lng, reportedAt, nextStop) : undefined,
       shapeKey,
       shapePos,
     });

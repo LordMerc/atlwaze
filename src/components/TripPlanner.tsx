@@ -16,8 +16,6 @@ interface TripPlannerProps {
   trip: PlannedTrip | null;
   boardingTrain?: BoardingTrainMatch | null;
   buses?: BusVehicle[];
-  /** Meters from where the map draws a bus to its next stop. */
-  metersToNextStop: (bus: BusVehicle) => number;
   lastUpdated?: number | null;
   onChangeFrom: (stationId: string | null) => void;
   onChangeTo: (stationId: string | null) => void;
@@ -33,7 +31,6 @@ export function TripPlanner({
   trip,
   boardingTrain = null,
   buses = [],
-  metersToNextStop,
   lastUpdated = null,
   onChangeFrom,
   onChangeTo,
@@ -78,7 +75,7 @@ export function TripPlanner({
   const destinationStation = trip ? STATIONS_BY_ID[trip.toStationId] : undefined;
   const connectingBuses =
     destinationStation && buses.length > 0
-      ? findConnectingBuses(destinationStation, buses, now, metersToNextStop)
+      ? findConnectingBuses(destinationStation, buses, now)
       : [];
 
   return (
@@ -472,7 +469,6 @@ function findConnectingBuses(
   station: StationInfo,
   buses: readonly BusVehicle[],
   nowMs: number,
-  metersToNextStop: (bus: BusVehicle) => number,
 ): ConnectingBus[] {
   const nameNeedle = station.name.toLowerCase().split('/')[0].trim();
   const matches: ConnectingBus[] = [];
@@ -484,7 +480,7 @@ function findConnectingBuses(
       const nameHit = nameNeedle.length >= 4 && next.name.toLowerCase().includes(nameNeedle);
       if (stopDist <= 550 || nameHit) {
         const rawEta = busEtaSeconds(next, nowMs) ?? 60;
-        const etaText = formatBusEta(rawEta, metersToNextStop(bus));
+        const etaText = formatBusEta(rawEta);
         matches.push({ bus, stopLabel: next.name, etaSeconds: rawEta, etaText });
         continue;
       }
