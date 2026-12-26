@@ -72,10 +72,15 @@ export function CameraControls({
     <div
       role="group"
       aria-label="Camera"
-      className={`glass fixed bottom-[max(calc(82px_+_env(safe-area-inset-bottom)),calc(var(--sheet-h)_+_12px))] right-3 z-10 flex-col rounded-2xl transition-[bottom,right] duration-200 ease-out [--btn-group-radius:15px] max-sm:btn-group-col sm:bottom-[max(7rem,calc(var(--sheet-h)_+_12px))] sm:right-4 sm:p-1 min-[84rem]:bottom-12 ${
+      className={`glass fixed bottom-[max(calc(82px_+_env(safe-area-inset-bottom)),calc(var(--sheet-h)_+_12px))] right-3 z-10 flex-col rounded-2xl transition-[bottom,right] duration-200 ease-out [--btn-group-radius:15px] max-sm:btn-group-col sm:bottom-[max(7rem,calc(var(--sheet-h)_+_12px))] sm:right-4 sm:p-1 ${
         // The right panel is 360px wide with a 16px margin, plus the same gap again beside it.
         // Between both panels that gap only opens up from 52rem, so narrower screens keep the old spot.
-        isRightPanelOpen ? (isPlannerOpen ? 'min-[52rem]:right-[392px]' : 'md:right-[392px]') : ''
+        // Only the corner is clear of the centered layer dock, so the stack drops lower just there.
+        isRightPanelOpen
+          ? isPlannerOpen
+            ? 'min-[52rem]:right-[392px]'
+            : 'md:right-[392px]'
+          : 'min-[84rem]:bottom-12'
       } ${hasRoom ? 'flex' : 'hidden'}`}
     >
       {onLocateUser && (
