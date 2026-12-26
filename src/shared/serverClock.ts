@@ -4,8 +4,11 @@
  */
 export const SERVER_TIME_HEADER = 'X-Server-Time';
 
-/** Clocks this close agree. Age counts whole seconds, and a response takes a moment to arrive. */
-const TOLERANCE_MS = 5_000;
+/**
+ * Clocks this close agree. It covers a cached response whose Age got lost on the way, which would
+ * otherwise shift a clock that is right.
+ */
+const TOLERANCE_MS = 30_000;
 
 let offsetMs = 0;
 

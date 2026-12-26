@@ -1,3 +1,4 @@
+import { MAX_BUS_SPEED_MPS } from '../shared/busEta';
 import {
   bearingBetween,
   clamp,
@@ -110,9 +111,8 @@ const MAX_AHEAD_S = 45;
 /** The pace assumed between reports: at most this, and this share of the reported speed for a new bus. */
 const MAX_PACE_MPS = 20;
 const NEW_BUS_PACE_SCALE = 0.55;
-/** A bus due this soon is brought up to its stop in time, at no more than this speed from its report. */
+/** A bus due this soon is brought up to its stop in time. */
 const DUE_SOON_S = 45;
-const MAX_DUE_SPEED_MPS = 15;
 /** A bus this little past its next stop is still standing at it. */
 const AT_STOP_M = 40;
 /** Longer jumps are a vehicle being reassigned or a GPS fault, not driving. */
@@ -323,7 +323,7 @@ function liveDist(motion: BusMotion, path: BusPath, now: number): number {
     const left = nextStop.dueAt - now;
     if (left <= DUE_SOON_S) {
       const share = left <= 0 ? 1 : age / (age + left);
-      ahead = Math.max(ahead, Math.min(toStop * share, MAX_DUE_SPEED_MPS * age));
+      ahead = Math.max(ahead, Math.min(toStop * share, MAX_BUS_SPEED_MPS * age));
     }
     // It has not been reported past the stop, so it is not shown past it.
     ahead = Math.min(ahead, toStop);
@@ -337,9 +337,11 @@ function startCorrection(motion: BusMotion, path: BusPath, now: number): void {
   motion.glideStart = now;
   motion.glideDuration = clamp(Math.abs(motion.gap) / GLIDE_SPEED_MPS, MIN_GLIDE_S, MAX_GLIDE_S);
   const isAhead = motion.gap * motion.facing > 0;
-  // A bus shown past a stop it has yet to serve goes back to it.
+  // A bus shown past a stop that is still ahead of its report goes back to it.
   const isPastStop =
-    motion.stopDist !== null && (motion.dist - motion.stopDist) * motion.facing > AT_STOP_M;
+    motion.stopDist !== null &&
+    (motion.stopDist - motion.toDist) * motion.facing > 0 &&
+    (motion.dist - motion.stopDist) * motion.facing > AT_STOP_M;
   motion.holding =
     isAhead && !isPastStop && Math.abs(motion.gap) <= HOLD_M && motion.paceMps > 0;
 }

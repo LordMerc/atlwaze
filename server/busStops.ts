@@ -495,45 +495,43 @@ export function hasPassedStop(shapeKey: string, shapePos: number, stop: BusStop)
   const eastOf = (i: number) => (points[i] / MICRODEGREES - stop.lng) * metersPerLng;
   const northOf = (i: number) => (points[i + 1] / MICRODEGREES - stop.lat) * METERS_PER_DEGREE;
 
-  const busSegment = Math.floor(shapePos);
-  let isBehind = false;
-  let isAhead = false;
-  /** Weighs the stop against one segment, whose start is `startAhead` meters ahead of the bus. */
-  const consider = (segment: number, startAhead: number, length: number) => {
-    const i = segment * 2;
-    const east = eastOf(i);
-    const north = northOf(i);
-    const runEast = eastOf(i + 2) - east;
-    const runNorth = northOf(i + 2) - north;
-    const t = length > 0 ? -(east * runEast + north * runNorth) / (length * length) : 0;
-    const along = Math.min(1, Math.max(0, t));
-    const offset = Math.hypot(east + runEast * along, north + runNorth * along);
-    if (offset > STOP_MAX_OFFSET_M) return;
-    const ahead = startAhead + length * along;
-    if (ahead < -PASSED_STOP_M) isBehind = true;
-    else isAhead = true;
-  };
   const lengthOf = (segment: number) => {
     const i = segment * 2;
     return Math.hypot(eastOf(i + 2) - eastOf(i), northOf(i + 2) - northOf(i));
   };
+  const busSegment = Math.floor(shapePos);
   const lastSegment = points.length / 2 - 2;
   if (busSegment > lastSegment) return false;
 
-  const busStartAhead = -(shapePos - busSegment) * lengthOf(busSegment);
-  let startAhead = busStartAhead;
-  for (let s = busSegment; s <= lastSegment && startAhead < PASSED_SEARCH_M; s++) {
-    const length = lengthOf(s);
-    consider(s, startAhead, length);
+  // Walks along the road from behind the bus to ahead of it. `startAhead` is how far ahead of the bus
+  // a segment starts.
+  let segment = busSegment;
+  let startAhead = -(shapePos - busSegment) * lengthOf(busSegment);
+  while (segment > 0 && startAhead > -PASSED_SEARCH_M) startAhead -= lengthOf(--segment);
+
+  let isBehind = false;
+  /** The nearest point of the pass being walked, from where the road nears the stop to where it leaves. */
+  let pass: { offset: number; ahead: number } | null = null;
+  for (; segment <= lastSegment && startAhead < PASSED_SEARCH_M; segment++) {
+    const i = segment * 2;
+    const length = lengthOf(segment);
+    const runEast = eastOf(i + 2) - eastOf(i);
+    const runNorth = northOf(i + 2) - northOf(i);
+    const along =
+      length > 0 ? -(eastOf(i) * runEast + northOf(i) * runNorth) / (length * length) : 0;
+    const t = Math.min(1, Math.max(0, along));
+    const offset = Math.hypot(eastOf(i) + runEast * t, northOf(i) + runNorth * t);
+    if (offset > STOP_MAX_OFFSET_M) {
+      if (pass && pass.ahead >= -PASSED_STOP_M) return false;
+      if (pass) isBehind = true;
+      pass = null;
+    } else if (!pass || offset < pass.offset) {
+      pass = { offset, ahead: startAhead + length * t };
+    }
     startAhead += length;
   }
-  startAhead = busStartAhead;
-  for (let s = busSegment - 1; s >= 0 && startAhead > -PASSED_SEARCH_M; s--) {
-    const length = lengthOf(s);
-    startAhead -= length;
-    consider(s, startAhead, length);
-  }
-  return isBehind && !isAhead;
+  if (pass) return pass.ahead < -PASSED_STOP_M;
+  return isBehind;
 }
 
 /** False until the first download has been parsed. Until then no key is known, old ones included. */
