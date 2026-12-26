@@ -86,7 +86,7 @@ export function HeadwayBanner({
           <aside
             id={panelId}
             aria-label="Headway health"
-            className={`glass animate-drop pointer-events-auto fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-21.25rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:max-h-[calc(100dvh-14rem)] sm:w-[340px] ${
+            className={`glass animate-drop pointer-events-auto fixed left-3 right-3 top-[calc(7.25rem+env(safe-area-inset-top))] z-10 max-h-[calc(100dvh-21.25rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-2xl p-4 text-sm text-zinc-100 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:left-4 sm:right-auto sm:top-[116px] sm:max-h-[calc(100dvh-16rem-env(safe-area-inset-bottom))] lg:max-h-[calc(100dvh-14rem)] sm:w-[340px] ${
               shiftDown ? 'translate-y-[216px]' : 'translate-y-0'
             }`}
           >

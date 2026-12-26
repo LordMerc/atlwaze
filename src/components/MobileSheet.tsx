@@ -46,8 +46,8 @@ const SETTLE_MS = 200;
 
 const DESKTOP_CLASS = {
   right:
-    'md:right-4 md:max-h-[calc(100dvh-228px)] md:animate-panel-right lg:top-4 lg:max-h-[calc(100dvh-7.5rem)]',
-  left: 'md:left-4 md:max-h-[calc(100dvh-220px)] md:animate-panel-left',
+    'md:right-4 md:max-h-[calc(100dvh-264px-env(safe-area-inset-bottom))] md:animate-panel-right lg:top-4 lg:max-h-[calc(100dvh-7.5rem)]',
+  left: 'md:left-4 md:max-h-[calc(100dvh-264px-env(safe-area-inset-bottom))] lg:max-h-[calc(100dvh-220px)] md:animate-panel-left',
 } as const;
 
 interface Drag {
